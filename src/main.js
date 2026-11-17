@@ -871,8 +871,15 @@ function makeBonus(kind, moving) {
     const arc = new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.1, 8, 14, Math.PI), mat(0xd62828));
     body.add(arc, box(0.2, 0.2, 0.2, 0xdddddd, -0.28, -0.1, 0), box(0.2, 0.2, 0.2, 0xdddddd, 0.28, -0.1, 0));
   } else if (kind === 'bar') {
-    body.add(box(0.75, 0.26, 0.14, 0xffb703), box(0.2, 0.27, 0.15, 0x7f4f24, 0.3, 0, 0), box(0.5, 0.08, 0.16, 0xd62828, -0.08, 0, 0));
-    body.rotation.z = 0.5;
+    // джин-тоник: высокий стакан, лёд, листик базилика и трубочка
+    const glass = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.16, 0.6, 12, 1, true), new THREE.MeshLambertMaterial({ color: 0xdff3ff, transparent: true, opacity: 0.38, side: THREE.DoubleSide, depthWrite: false }));
+    const drink = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.15, 0.46, 12), new THREE.MeshLambertMaterial({ color: 0xcfeccf, transparent: true, opacity: 0.85 })); drink.position.y = -0.06;
+    const bottom = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.04, 12), mat(0xbfd9e6)); bottom.position.y = -0.3;
+    body.add(drink, bottom, glass);
+    for (const [x, y, z, r] of [[-0.05, 0.1, 0.03, 0.3], [0.06, 0.0, -0.04, 0.9], [-0.03, -0.1, 0.05, 1.7], [0.05, 0.17, 0.05, 0.5]]) { const ice = box(0.13, 0.13, 0.13, 0xffffff, x, y, z); ice.rotation.set(r, r * 1.3, 0); body.add(ice); } // кубики льда
+    for (const [x, z, a] of [[0.07, 0.02, 0.5], [0.0, -0.05, -0.6]]) { const leaf = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 6), mat(0x3fa34d)); leaf.scale.set(1.25, 0.2, 0.75); leaf.position.set(x, 0.27, z); leaf.rotation.set(0.3, a, 0.35); body.add(leaf); } // базилик
+    const straw = box(0.03, 0.62, 0.03, 0x222222, -0.09, 0.1, -0.02); straw.rotation.z = -0.22; body.add(straw);
+    body.rotation.z = 0.12; body.scale.setScalar(1.35);
   } else if (kind === 'spring') {
     for (let i = 0; i < 5; i++) { // витки пружины
       const coil = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.045, 6, 14), mat(0x38b000));
@@ -881,9 +888,9 @@ function makeBonus(kind, moving) {
     }
     body.add(box(0.6, 0.06, 0.6, 0x555b61, 0, -0.38, 0), box(0.6, 0.06, 0.6, 0x555b61, 0, 0.36, 0));
   } else {
-    const dome = new THREE.Mesh(new THREE.SphereGeometry(0.34, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2), mat(0x3a86ff));
-    body.add(dome, box(0.5, 0.06, 0.2, 0x1d3557, 0, 0.02, 0.3));
-    body.position.y = -0.12;
+    // знак «минус»: белая планка на синем круге
+    const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.4, 0.08, 20), mat(0x3a86ff)); disc.rotation.x = Math.PI / 2;
+    body.add(disc, box(0.56, 0.17, 0.16, new THREE.MeshBasicMaterial({ color: 0xffffff }), 0, 0, 0));
   }
   const halo = new THREE.Mesh(new THREE.TorusGeometry(0.6, 0.035, 6, 24), new THREE.MeshBasicMaterial({ color: { magnet: 0xff6b6b, bar: 0xffd23f, helmet: 0x7cc4ff, spring: 0x70e000 }[kind] }));
   g.add(body, halo);
@@ -2432,6 +2439,7 @@ function reset() {
   bike.position.set(0, 0, 0); bike.rotation.set(0, 0, 0);
   bike.userData.uncrash?.();
   game.crashed = false;
+  game.sayT = 0; speech.visible = false;
   for (const h of hearts) scene.remove(h);
   hearts = [];
   ui.warn.classList.remove('on');
@@ -2508,7 +2516,7 @@ function updateCrash(dtReal) {
   game.roll = damp(game.roll, 0, 10, dt); game.yaw = damp(game.yaw, 0, 10, dt); game.pitch = damp(game.pitch, 0, 10, dt);
   bike.rotation.set(game.pitch, game.yaw, game.roll);
   bike.userData.animate(step, game.time, { dt, vx: 0, air: false, vy: 0, landed: false, impact: 0, tuck: 0, duck: 0 });
-  bubble.visible = false; springFx.visible = false;
+  bubble.visible = false; springFx.visible = false; speech.visible = false;
   if (game.crashT >= CRASH_TIME) gameOver(...game.crashMsg);
 }
 // Финал «Догнала!»: Даня тормозит и оглядывается, поклонница подбегает вплотную, летят сердечки
@@ -2534,7 +2542,7 @@ function updateCaught(dt) {
   // оглядывается на неё; ось X героя развёрнута, поэтому знак обратный
   const look = -game.caughtSide * THREE.MathUtils.smoothstep(game.caughtT, 0.3, 1.0);
   bike.userData.animate(step, game.time, { dt, vx: 0, air: false, vy: 0, landed: false, impact: 0, tuck: 0, duck: 0, look });
-  bubble.visible = false; springFx.visible = false;
+  bubble.visible = false; springFx.visible = false; speech.visible = false;
   if (game.chaseGap < 1.7) { // она рядом — сердечки
     game.heartAcc += dt;
     if (game.heartAcc > 0.1) {
@@ -2589,7 +2597,22 @@ function applyBonus(kind) {
   if (kind === 'magnet') game.magnet = MAGNET_TIME;
   else if (kind === 'bar') game.boost = BOOST_TIME;
   else if (kind === 'spring') game.spring = SPRING_TIME;
-  else game.shield = true;
+  else { game.shield = true; say('я чето минус', 1.3); }
+}
+// Облачко речи над Даней
+const speech = new THREE.Sprite(new THREE.SpriteMaterial({ transparent: true, depthTest: false, fog: false }));
+speech.scale.set(2.6, 1.0, 1); speech.visible = false; speech.renderOrder = 5; scene.add(speech);
+const speechTex = {};
+function say(text, seconds = 1.3) {
+  speech.material.map = (speechTex[text] ||= canvasTexture(512, 196, (c, w, h) => {
+    c.fillStyle = '#ffffff'; c.strokeStyle = '#2b2d33'; c.lineWidth = 7;
+    c.beginPath(); c.roundRect(8, 8, w - 16, h - 60, 44); c.fill(); c.stroke();
+    c.beginPath(); c.moveTo(w / 2 - 34, h - 55); c.lineTo(w / 2 - 6, h - 8); c.lineTo(w / 2 + 30, h - 55); c.closePath(); c.fill();
+    c.beginPath(); c.moveTo(w / 2 - 34, h - 53); c.lineTo(w / 2 - 6, h - 8); c.lineTo(w / 2 + 30, h - 53); c.stroke();
+    c.fillStyle = '#ffffff'; c.fillRect(w / 2 - 30, h - 62, 56, 12);
+    c.fillStyle = '#2b2d33'; c.font = 'bold 58px sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(text, w / 2, (h - 52) / 2 + 6, w - 60);
+  }));
+  speech.material.needsUpdate = true; game.sayT = seconds;
 }
 function fling(t) { // машину отбрасывает в сторону (под батончиком или со шлемом)
   const dir = t.position.x >= bike.position.x ? 1 : -1;
@@ -2808,6 +2831,8 @@ function update(dt) {
   // пузырь-щит и подсказка о бонусах
   bubble.visible = game.shield || game.boost > 0;
   bubble.position.set(px, game.y + 1.05, -0.1);
+  if (game.sayT > 0) { game.sayT -= dt; const k = Math.min(1, (1.3 - game.sayT) * 8, game.sayT * 6); speech.scale.set(2.6 * k, 1.0 * k, 1); } // облачко выскакивает и схлопывается
+  speech.visible = game.sayT > 0; speech.position.set(px, game.y + 2.75, 0);
   springFx.visible = game.spring > 0;
   springFx.position.set(px, game.y + 0.05, 0);
   springFx.rotation.z += dt * 4;
@@ -2893,7 +2918,7 @@ function frame() {
   camera.lookAt(camLook);
   ui.score.textContent = `${Math.floor(game.distance)} м`;
   ui.coins.textContent = `🪙 ${game.coins}`;
-  ui.power.textContent = game.state !== 'play' ? '' : [game.magnet > 0 ? `🧲 ${Math.ceil(game.magnet)}` : '', game.boost > 0 ? `⚡ ${Math.ceil(game.boost)}` : '', game.spring > 0 ? `🌀 ${Math.ceil(game.spring)}` : '', game.shield ? '⛑' : ''].filter(Boolean).join('   ');
+  ui.power.textContent = game.state !== 'play' ? '' : [game.magnet > 0 ? `🧲 ${Math.ceil(game.magnet)}` : '', game.boost > 0 ? `🍸 ${Math.ceil(game.boost)}` : '', game.spring > 0 ? `🌀 ${Math.ceil(game.spring)}` : '', game.shield ? '➖' : ''].filter(Boolean).join('   ');
   const fov = game.state === 'play' && game.boost > 0 ? 74 : 62; // под батончиком обзор шире — ощущение скорости
   if (Math.abs(camera.fov - fov) > 0.05) { camera.fov = damp(camera.fov, fov, 5, dt); camera.updateProjectionMatrix(); }
   renderer.render(scene, camera);
@@ -2920,6 +2945,6 @@ function debugChunks(list) {
     castShadows(g); g.position.z = z; scene.add(g); chunks.push(g);
   });
 }
-window.__dbg = { debugChunks, packHouse, packModels, ussrByName, makeService, person, renderer, carModels, makeLiaz, tower, panel9, scene, cam: null, bend, makeBus, makeSemi, makePhotoVehicle, crash, updateCrash, caught, updateCaught, spawnOncoming, modeAt, chunks: () => chunks, woman, update, move, jump, duck, start, makeVehicle, applyBonus, place, makeGate, makeRampTruck, makeBonus, things: () => things, bike }; // для автотестов
+window.__dbg = { debugChunks, say, packHouse, packModels, ussrByName, makeService, person, renderer, carModels, makeLiaz, tower, panel9, scene, cam: null, bend, makeBus, makeSemi, makePhotoVehicle, crash, updateCrash, caught, updateCaught, spawnOncoming, modeAt, chunks: () => chunks, woman, update, move, jump, duck, start, makeVehicle, applyBonus, place, makeGate, makeRampTruck, makeBonus, things: () => things, bike }; // для автотестов
 reset();
 frame();
