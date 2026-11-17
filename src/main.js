@@ -822,12 +822,33 @@ function makeBarrier() {
   g.userData = { type: 'barrier', moving: false };
   return g;
 }
-const coinGeo = new THREE.CylinderGeometry(0.36, 0.36, 0.08, 18);
-const coinMat = new THREE.MeshLambertMaterial({ color: 0xffd23f, emissive: 0x8a6500 });
+// Монета: золотой рубль с ободком и выпуклым знаком ₽ на обеих сторонах
+const coinGeo = new THREE.CylinderGeometry(0.38, 0.38, 0.09, 24);
+const coinFace = (mirror) => canvasTexture(256, 256, (c, w, h) => {
+  if (mirror) { c.translate(w, 0); c.scale(-1, 1); }
+  let g = c.createRadialGradient(w * 0.38, h * 0.32, 10, w / 2, h / 2, w / 2);
+  g.addColorStop(0, '#fff3b0'); g.addColorStop(0.55, '#ffd23f'); g.addColorStop(1, '#e0a100');
+  c.fillStyle = g; c.fillRect(0, 0, w, h);
+  c.lineWidth = 16; c.strokeStyle = '#c98a00'; c.beginPath(); c.arc(w / 2, h / 2, w / 2 - 10, 0, 7); c.stroke();      // ободок
+  c.lineWidth = 5; c.strokeStyle = '#fff0a8'; c.beginPath(); c.arc(w / 2, h / 2, w / 2 - 22, 0, 7); c.stroke();
+  c.fillStyle = '#b77900'; for (let i = 0; i < 28; i++) { const a = i / 28 * Math.PI * 2; c.beginPath(); c.arc(w / 2 + Math.cos(a) * (w / 2 - 36), h / 2 + Math.sin(a) * (h / 2 - 36), 3.2, 0, 7); c.fill(); } // точки по кругу
+  c.font = 'bold 150px Arial, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
+  c.fillStyle = '#9a6400'; c.fillText('₽', w / 2 + 4, h / 2 + 12);                                                     // тень — знак кажется выпуклым
+  c.fillStyle = '#fff6c9'; c.fillText('₽', w / 2 - 2, h / 2 + 5);
+  c.fillStyle = '#f0b400'; c.fillText('₽', w / 2 + 1, h / 2 + 8);
+});
+const coinEdge = new THREE.MeshLambertMaterial({ color: 0xf0b400, emissive: 0x9a6c00 });
+const coinMat = coinEdge, coinTex = coinFace(false);
+const coinFaceMat = new THREE.MeshLambertMaterial({ map: coinTex, emissive: 0xffffff, emissiveMap: coinTex, emissiveIntensity: 0.6 }); // светится собственным рисунком — видна издалека
+const coinAll = (() => { // ребро и обе стороны — одной деталью, чтобы каждая монета рисовалась за один вызов
+  const edge = coinGeo.clone().rotateX(Math.PI / 2), uv = edge.attributes.uv;
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, 0.5, 0.045);              // ребро красится цветом ободка с картинки
+  const front = new THREE.CircleGeometry(0.375, 24).translate(0, 0, 0.047), back = new THREE.CircleGeometry(0.375, 24).rotateY(Math.PI).translate(0, 0, -0.047);
+  return mergeGeometries([edge, front, back], false);
+})();
 function makeCoin(moving) {
   const g = new THREE.Group();
-  const m = new THREE.Mesh(coinGeo, coinMat); m.rotation.x = Math.PI / 2;
-  g.add(m);
+  g.add(new THREE.Mesh(coinAll, coinFaceMat)); // знак читается с обеих сторон
   g.userData = { type: 'coin', moving };
   return g;
 }
