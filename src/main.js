@@ -1,3 +1,5 @@
+import { createPark } from './park.js';
+import { parkAt, parkRow, inPark, noTraffic, parkTurn, meetsWalker, SHORTCUT, ENTRY, EXIT } from './park-route.js';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -13,6 +15,7 @@ import { loadChaser, CHASER } from './runner.js';
 // (x — сколько метров до начала перехода, y — его длина, zw — на сколько меняется кривизна). Переход начинается
 // за туманом и едет навстречу вместе с дорогой, поэтому город на глазах не гнётся: это обычный поворот.
 const BEND_SLOTS = 4;
+const turn = { value: new THREE.Vector2(0, 0) }, noTurn = { value: new THREE.Vector2() };
 const mkSlots = () => Array.from({ length: BEND_SLOTS }, () => new THREE.Vector4(1e4, 1, 0, 0));
 const skyH = { value: 1000 }; // высота кадра в пикселях — чтобы дымка знала, какое небо за каждой точкой
 const bend = { value: new THREE.Vector2(0, 0) }, noBend = { value: new THREE.Vector2(0, 0) };
@@ -23,6 +26,7 @@ THREE.ShaderChunk.fog_fragment = THREE.ShaderChunk.fog_fragment.replace('gl_Frag
   'float skyF = 1.0 - gl_FragCoord.y / uSkyH;\n vec3 skyC = skyF < 0.45 ? mix(vec3(0.498, 0.663, 0.839), vec3(0.725, 0.812, 0.886), skyF / 0.45) : mix(vec3(0.725, 0.812, 0.886), vec3(0.914, 0.847, 0.784), clamp((skyF - 0.45) / 0.17, 0.0, 1.0));\n gl_FragColor.rgb = mix( gl_FragColor.rgb, skyC, fogFactor );');
 THREE.ShaderChunk.common = `uniform float uSkyH;
 uniform vec2 uBend;
+uniform vec2 uTurn;
 uniform vec4 uBendT[${BEND_SLOTS}];
 float bendF(float t, float L) { t = max(t, 0.0); return t < L ? t * t * t / (6.0 * L) : L * L / 6.0 + 0.5 * L * (t - L) + 0.5 * (t - L) * (t - L); }
 float bendG(float t, float L) { t = max(t, 0.0); return t < L ? t * t / (2.0 * L) : 0.5 * L + (t - L); }
@@ -32,10 +36,17 @@ THREE.ShaderChunk.project_vertex = THREE.ShaderChunk.project_vertex.replace('mvP
  float bendD = max(0.0, 4.0 - bendPos.z);
  vec2 bendOff = uBend * bendD * bendD;
  for (int i = 0; i < ${BEND_SLOTS}; i++) { vec4 bt = uBendT[i]; bendOff += bt.zw * 2.0 * (bendF(bendD - bt.x, bt.y) - bendF(-bt.x, bt.y) - bendD * bendG(-bt.x, bt.y)); }
+ // Интеграл изменения направления за 76 м относительно касательной
+ // под велосипедом. Ближняя разметка остаётся под колёсами.
+ if (uTurn.y != 0.0) {
+   float origin = -uTurn.x;
+   float d = max(0.0, -bendPos.z);
+   bendOff.x += uTurn.y * (bendG(origin+d,76.) - bendG(origin,76.) - d*clamp(origin/76.,0.,1.));
+ }
  bendPos.xy += bendOff;
  mvPosition = viewMatrix * bendPos;`);
 // тени считаются в «прямом» мире, поэтому для карт теней изгиб выключен
-THREE.Material.prototype.onBeforeCompile = function (shader) { shader.uniforms.uSkyH = skyH; const flat = this.isMeshDepthMaterial || this.isMeshDistanceMaterial; shader.uniforms.uBend = flat ? noBend : bend; shader.uniforms.uBendT = flat ? noBendT : bendT; };
+THREE.Material.prototype.onBeforeCompile = function (shader) { shader.uniforms.uSkyH = skyH; const flat = this.isMeshDepthMaterial || this.isMeshDistanceMaterial; shader.uniforms.uTurn = flat ? noTurn : turn; shader.uniforms.uBend = flat ? noBend : bend; shader.uniforms.uBendT = flat ? noBendT : bendT; };
 
 // ---------- Настройки (их удобно крутить) ----------
 const LANES = [-3.2, 0, 3.2];      // центры трёх полос
@@ -1049,10 +1060,15 @@ function moveThing(t, step, dt) {
       if (c && c.userData.mode === 'jIn' && Math.abs(t.position.z - c.position.z) < 4) { d.turn = { out: true, t: 0, time: 1.7, x0: t.position.x, x1: -24, a0: t.rotation.y, a1: Math.PI / 2 }; d.lane = -1; }
     }
     if (d.changer && !d.turn && !d.oncoming) laneChange(t, dt);
-  } else if (d.type === 'ped') walkPed(t, dt);
+    // Городской поток не пересекает границу пешеходной зоны.
+    const at = parkAt(game.routeOffset + game.distance - t.position.z - step);
+    if (inPark(at + (d.oncoming ? -1 : 1) * (d.halfLen + 5))) d.gone = true;
+  } else if (d.park) park.walk(t, dt);
+  else if (d.type === 'ped') walkPed(t, dt);
   t.position.z += step + own * dt;
 }
 function spawnOncoming() { // встречная машина: выезжает с боковой улицы в конце участка или появляется вдали
+  if (inPark(parkAt(game.routeOffset + game.distance)) || noTraffic(parkAt(game.routeOffset + game.distance + 232))) return;
   const far = chunks.find((c) => c.userData.mode === 'jOut' && c.position.z < -70 && c.position.z > -236);
   if (!far && modeAt(-232) !== 'twoway') return;
   const k = Math.random(), v = makeVehicle(k < 0.1 ? 'bus' : k < 0.17 ? 'semi' : k < 0.36 ? 'van' : 'car');
@@ -1084,6 +1100,11 @@ function spawnRowTwoWay(z) { // ряд на участке со встречно
 }
 let lastFree = 1; // свободная полоса в прошлом ряду машин
 function spawnRow(z) {
+  const at = parkAt(game.routeOffset + game.distance - z);
+  if (noTraffic(at)) {
+    if (at < ENTRY || at >= EXIT) for (let i = 0; i < 5; i++) place(makeCoin(false), 1, z + 6 - i*2.6, 1);
+    return;
+  }
   const mode = modeAt(z);
   if (mode === 'jIn' || mode === 'jOut') { const l = pick([1, 2]); for (let i = 0; i < 6; i++) place(makeCoin(false), l, z - i * 2.6, 1); return; } // перекрёсток свободен
   if (mode === 'twoway') { spawnRowTwoWay(z); return; }
@@ -2367,7 +2388,30 @@ const lastTower = { '-1': null, 1: null }; // какая башня стояла
 let biome = 'novostroiki', biomeLeft = 3, firstChunk = false, chunkCount = 0, landmarkCount = 0;
 let roadMode = 'oneway', modeLeft = 16; // режим дороги и сколько блоков до его смены
 let surfaceKind = null, surfaceLeft = 6;  // покрытие дороги и сколько блоков оно ещё тянется
+const park = createPark({canvasTexture, blob, grassChunkMat, segPlane});
+function spawnPark(z, index) {
+  const group = park.chunk(index);
+  group.position.z = z;
+  scene.add(group); chunks.push(group);
+  if (index < -3 || index > 18) return;
+  if (index >= 2 && index <= 16) {
+    const row = parkRow(index, lastFree);
+    lastFree = row.free;
+    for (const walker of row.people) addThing(park.visitor(walker), LANES[walker.lane], .02, z);
+  } else lastFree = 1;
+  const power = ({ 1: 'magnet', 5: 'spring', 8: 'helmet', 11: 'jet', 15: 'bar' })[index];
+  for (let i=-3; i<=3; i++) {
+    if (i === 0 && power) place(makeBonus(power, false), lastFree, z, 1.1);
+    else place(makeCoin(false), lastFree, z - i*2.7, 1);
+  }
+}
 function spawnChunk(z) {
+  const at = parkAt(game.routeOffset + game.distance - z);
+  if (inPark(at)) {
+    roadMode = 'oneway'; modeLeft = 11; crossIn = 7; afterCross = false;
+    spawnPark(z, Math.round(at / CHUNK_LEN));
+    return;
+  }
   const g = new THREE.Group();
   chunkCount++;
   // режим дороги: односторонняя → перекрёсток → участок со встречной полосой → перекрёсток → односторонняя
@@ -2395,7 +2439,7 @@ function spawnChunk(z) {
     afterCross = true;
     if (feature === 'cross') { cornerSide(g, -1); g.add(waitingCar(-1)); } else buildSide(g, biomeL, -1);
     cornerSide(g, 1);
-    if (difficulty() > 0.25 && z < -150) { // с боковой улицы справа выезжает машина
+    if (!noTraffic(at) && difficulty() > 0.25 && z < -150) { // с боковой улицы справа выезжает машина
       const v = makeVehicle('car'); Object.assign(v.userData, { waiting: true, moving: false });
       addThing(v, 12.6, 0, z + 1.8); v.rotation.y = Math.PI / 2; v.userData.lane = -1;
     } else g.add(waitingCar(1));
@@ -2419,7 +2463,7 @@ function spawnChunk(z) {
       if (r < 0.25) {
         g.userData.zebra = true;
         g.add(crosswalk());
-        if (z < -100 && game.distance > 150) for (let i = 0; i < (Math.random() < 0.25 ? 2 : 1); i++) { // пешеходы идут по переходу
+        if (!noTraffic(at) && z < -100 && game.distance > 150) for (let i = 0; i < (Math.random() < 0.25 ? 2 : 1); i++) { // пешеходы идут по переходу
           const dir = Math.random() < 0.5 ? 1 : -1, ped = makePed(dir);
           addThing(ped, -dir * 6.6, 0.02, z + rand(-1.2, 1.2));
         }
@@ -2439,6 +2483,7 @@ function spawnChunk(z) {
 
 // ---------- Состояние игры ----------
 const ui = {
+  park: document.getElementById('parkBtn'), area: document.getElementById('area'),
   score: document.getElementById('score'), coins: document.getElementById('coins'), alert: document.getElementById('alert'),
   overlay: document.getElementById('overlay'), title: document.getElementById('title'), subtitle: document.getElementById('subtitle'),
   btn: document.getElementById('startBtn'), power: document.getElementById('power'), warn: document.getElementById('warn'),
@@ -2461,8 +2506,10 @@ function clearWorld() {
 function difficulty() { return Math.min(1, game.distance / FULL_DIFFICULTY_AT); }
 // расстояние между рядами: с ростом сложности времени на реакцию всё меньше
 function rowGap() { return Math.max(20, game.speed * (ROW_TIME_START - difficulty() * (ROW_TIME_START - ROW_TIME_END))); }
-function reset() {
+function reset(shortcut = false) {
   clearWorld();
+  game.routeOffset = shortcut ? SHORTCUT : 0;
+  lastFree = 1;
   jet.reset();
   game.jet = false; game.jetGap = 0; game.jetLaneX = 0;
   Object.assign(game, { speed: START_SPEED, time: 0, distance: 0, coins: 0, lane: 1, prevLane: 1, y: 0, vy: 0, vx: 0, roll: 0, yaw: 0, pitch: 0, chaseGap: CHASE_FAR, chaseTimer: 0, slowTimer: 0, safeTimer: 0, spawnAcc: 0, duck: 0, magnet: 0, boost: 0, spring: 0, shield: false, rampSkip: null, floor: 0, oncomingAcc: 0, caughtDone: false, bendLeft: 60, bendX: 0, bendY: 0, bends: [], bendNow: 0 });
@@ -2477,14 +2524,13 @@ function reset() {
   biome = 'torg'; biomeL = 'novostroiki'; pondLeft = 0; crossIn = 10; afterCross = false; lastTower[1] = lastTower[-1] = null; biomeLeft = 3; chunkCount = 0; landmarkCount = 0;
   roadMode = 'oneway'; modeLeft = 16; surfaceKind = null; surfaceLeft = 6;
   for (let z = 120; z > -300; z -= CHUNK_LEN) { firstChunk = z === -80; spawnChunk(z); }
-  lastFree = 1;
   for (let z = -60; z > SPAWN_Z; z -= 26) spawnRow(z);
 }
-function start() {
+function start(shortcut = false) {
   audio.start();
-  reset();
+  reset(shortcut);
   // На первом участке ранец легко заметить, игрок сам выбирает полосу.
-  place(makeBonus('jet', false), 2, -42, 1.1);
+  if (!shortcut) place(makeBonus('jet', false), 2, -42, 1.1);
   game.state = 'play';
   ui.overlay.classList.add('hidden');
 }
@@ -2687,6 +2733,9 @@ function duck() { // пригнуться к рулю; в воздухе — б�
   game.duck = DUCK_TIME;
   if (game.y > game.floor + 0.001) game.vy = Math.min(game.vy, -14);
 }
+ui.park.addEventListener('pointerdown', e => e.stopPropagation());
+ui.park.addEventListener('keydown', e => e.stopPropagation());
+ui.park.addEventListener('click', () => { ui.park.blur(); start(true); });
 window.addEventListener('keydown', (e) => {
   if (e.repeat) return;
   if (game.state !== 'play') { if (e.code === 'Enter' || e.code === 'Space') start(); return; }
@@ -2713,6 +2762,8 @@ window.addEventListener('pointerup', () => { touch = null; });
 // Повороты и уклоны: раз в несколько сотен метров далеко впереди (за туманом) начинается новый изгиб и едет к игроку
 const BEND_AHEAD = 275;
 function advanceBends(step) {
+  const corner = parkTurn(parkAt(game.routeOffset + game.distance));
+  turn.value.set(corner?.start ?? 0, corner?.slope ?? 0);
   if (game.state === 'play') {
     game.bendLeft -= step;
     if (game.bendLeft <= 0 && game.bends.length < BEND_SLOTS) {
@@ -2731,6 +2782,7 @@ function advanceBends(step) {
     bend.value.x += b.dx; bend.value.y += b.dy; now += b.dx; return false; // переход целиком позади — он стал кривизной под колёсами
   });
   game.bendNow = now;
+  if (corner && corner.start < 0) game.bendNow += corner.slope * .0037 * Math.sin(-corner.start*Math.PI/76);
   bendT.value.forEach((v, i) => { const b = game.bends[i]; if (b) v.set(b.a, b.L, b.dx, b.dy); else v.set(1e4, 1, 0, 0); });
 }
 function scrollWorld(step) { // разметка и обочины едут навстречу
@@ -2868,6 +2920,14 @@ function tick(dt, lastStep) {
     } else if (alive && d.type === 'gate') {
       // шлагбаум: проходим только пригнувшись
       if (Math.abs(t.position.z) < 0.7 && Math.abs(t.position.x - px) < 1.4 && game.duck <= 0 && game.y < 2.0) { alive = false; if (!absorb() && game.boost <= 0) hurt(); }
+    } else if (alive && d.park) {
+      if (!d.passed && meetsWalker(t.position.x-px, t.position.z, game.y, d.pram)) {
+        d.passed = true;
+        d.yieldSide = Math.sign(t.position.x - px) || (d.lane === 0 ? -1 : 1);
+        d.contactZ = t.position.z;
+        if (absorb()) alive = false;
+        else if (game.boost <= 0) hurt();
+      }
     } else if (alive && d.type === 'ped') {
       if (Math.abs(t.position.z) < 0.8 && Math.abs(t.position.x - px) < 0.75 && game.y < 1.5) { // задел пешехода — он отскакивает
         d.type = 'none'; d.walking = false; stepPerson(t, 0, 0); t.position.x += (t.position.x >= px ? 1 : -1) * 1.4;
@@ -2906,7 +2966,11 @@ function tick(dt, lastStep) {
     return false;
   }) : keep;
 
-  if (lastStep) audio.ride(speed, air, px, vehicles, game.jet);
+  if (lastStep) {
+    const at = parkAt(game.routeOffset + game.distance);
+    const forest = THREE.MathUtils.smoothstep(at, ENTRY, ENTRY+85) * (1-THREE.MathUtils.smoothstep(at, EXIT-85, EXIT));
+    audio.ride(speed, air, px, vehicles, game.jet, forest);
+  }
   if (game.rampSkip && !things.includes(game.rampSkip)) game.rampSkip = null;
   // пузырь-щит и подсказка о бонусах
   bubble.visible = game.shield || game.boost > 0;
@@ -2993,9 +3057,18 @@ function frame() {
     if (game.state === 'crash' && game.crashT < 0.45) { camera.position.x += (Math.random() - 0.5) * 0.14; camera.position.y += (Math.random() - 0.5) * 0.1; } // встряска от удара
     camLook.set(damp(camLook.x, camera.position.x, 5, dt), damp(camLook.y, 1.4 + game.y * 0.6, 5, dt), damp(camLook.z, -10, 5, dt));
   }
+  // Под перемычкой плавно ограничиваем подъём камеры при суперпрыжке.
+  const gateDistance = Math.abs(parkAt(game.routeOffset + game.distance) - camera.position.z);
+  camera.position.y = Math.min(camera.position.y, 5.9 + THREE.MathUtils.smoothstep(gateDistance, 4, 24) * 3);
   if (window.__dbg.cam) { camera.position.set(...window.__dbg.cam.pos); camLook.set(...window.__dbg.cam.look); }
   skyH.value = renderer.domElement.height;
   camera.lookAt(camLook);
+  const at = parkAt(game.routeOffset + game.distance);
+  const title = game.state !== 'play' || game.chaseTimer > 0 ? ''
+    : at >= -158 && at < -64 ? 'Парк Лазутина  ↱'
+    : at >= -14 && at < 58 ? 'Парк Лазутина'
+    : at >= 661 && at < 744 ? '↰  Одинцово' : '';
+  if (ui.area.textContent !== title) ui.area.textContent = title;
   ui.score.textContent = `${Math.floor(game.distance)} м`;
   ui.coins.textContent = `🪙 ${game.coins}`;
   ui.power.textContent = game.state !== 'play' ? '' : [game.magnet > 0 ? `🧲 ${Math.ceil(game.magnet)}` : '', game.boost > 0 ? `🍸 ${Math.ceil(game.boost)}` : '', game.spring > 0 ? `🌀 ${Math.ceil(game.spring)}` : '', game.shield ? '➖' : '', game.jet ? '🚀 ×2' : ''].filter(Boolean).join('   ');

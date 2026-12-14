@@ -151,20 +151,20 @@ export function createAudio(button) {
       nextHorn = game.time + 3.8;
       play('horn', .29, v.userData.halfLen > 3 ? .75 : .94 + v.id % 5 * .045, clamp(x / 6, -.8, .8));
     },
-    ride(speed, air, x, vehicles, jet) {
+    ride(speed, air, x, vehicles, jet, forest = 0) {
       if (!playing || !ctx || muted || document.hidden) return;
       const pace = clamp(speed / 32, .35, 1.7);
       if (jet) bed('turbine', 'turbine', .147, .81 + pace * .21);
       else if (loops.has('turbine')) { fade(loops.get('turbine')); loops.delete('turbine'); }
-      bed('park', 'park', .107);
+      bed('park', 'park', .107 + forest * .112);
       bed('air', 'air', .045 + pace * .063, .68 + pace * .38);
-      bed('road', 'road', air ? 0 : .064 + pace * .032, .58 + pace * .6);
+      bed('road', 'road', air ? 0 : (.064 + pace * .032) * (1 - .4 * forest), .58 + pace * .6);
       bed('chain', 'chain', air ? 0 : .062, .55 + pace * .65);
       // Любое число машин на дороге, но одновременно слышны пять ближайших.
       const cars = new Map();
       for (const v of vehicles) {
         const mix = trafficMix(v, x);
-        if (mix) cars.set(v.id, mix);
+        if (mix && forest < 1) { mix.gain *= 1 - forest; cars.set(v.id, mix); }
       }
       const ids = [...cars.keys()].sort((a,b) => cars.get(b).gain - cars.get(a).gain).slice(0,5);
       for (const [key, v] of loops) if (typeof key === 'number' && !ids.includes(key)) {
