@@ -1,15 +1,33 @@
-// Координаты по длине трассы относительно фасада. Ноль всегда совпадает
-// с центром 40-метрового блока, даже при старте с короткого подъезда.
-export const GATE = 640, LAP = 1920, SHORTCUT = GATE - 200;
-export const ENTRY = -140, EXIT = 780;
-export const parkAt = metres => metres % LAP - GATE;
+// Все локальные координаты парка отсчитываются от фасада. Шаг блоков
+// 40 м. Начало поворота, а не ворота, привязано к показаниям одометра.
+export const ENTRY = -180, EXIT = 780;
+export const TURN_LENGTH = 40;
+export const TURN_RADIUS = TURN_LENGTH * 2 / Math.PI;
+export const SHORT_TURN = 80;
+
+export function firstGate(shortcut, random = Math.random) {
+  const approach = shortcut ? SHORT_TURN : 2000 + Math.floor(random() * 501);
+  return approach - ENTRY;
+}
+
+// На следующем круге линия уже разбита на блоки. Сохраняем её сетку.
+export function nextGate(previous, random = Math.random) {
+  return previous + 2000 + TURN_LENGTH * Math.floor(random() * 13);
+}
+
 export const inPark = p => p >= ENTRY && p < EXIT;
 export const noTraffic = p => p >= ENTRY - 100 && p < EXIT + 55;
 
-// Поворот на подъезде и обратный на выезде. Единая функция для шейдера,
-// крена Дани и табличек на обочине.
+// Четверть окружности между двумя прямыми. Для камеры и объектов
+// используется одна касательная, чтобы при въезде не менялась полоса.
+export function cornerPose(s) {
+  if (s <= 0) return { x: 0, z: -s, angle: 0 };
+  if (s >= TURN_LENGTH) return { x: TURN_RADIUS + s - TURN_LENGTH, z: -TURN_RADIUS, angle: Math.PI / 2 };
+  const angle = s / TURN_RADIUS;
+  return { x: TURN_RADIUS * (1 - Math.cos(angle)), z: -TURN_RADIUS * Math.sin(angle), angle };
+}
+
 export function parkTurn(p) {
-  if (p >= -380 && p < -38) return { start: -114 - p, slope: .91 };
   if (p >= 420 && p < 754) return { start: 678 - p, slope: -.91 };
   return null;
 }

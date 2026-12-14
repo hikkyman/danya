@@ -1,19 +1,41 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parkAt, inPark, noTraffic, parkTurn, parkRow, meetsWalker, SHORTCUT, LAP } from '../src/park-route.js';
+import { firstGate, nextGate, parkRow, inPark, noTraffic, parkTurn, meetsWalker, ENTRY, EXIT, SHORT_TURN, cornerPose, TURN_RADIUS, TURN_LENGTH } from '../src/park-route.js';
 import { clearForJet } from '../src/jetpack.js';
 
-test('same entrance, turn, exit and traffic buffers on both starts and repeated laps', () => {
-  for (const offset of [0, SHORTCUT]) for (let lap = 0; lap < 4; lap++) {
-    const gate = lap * LAP + (offset ? 200 : 640);
-    const pos = d => parkAt(offset + gate + d);
-    assert.equal(pos(0), 0);
-    assert.ok(parkTurn(pos(-90)).slope > 0 && parkTurn(pos(710)).slope < 0);
-    assert.equal(parkTurn(pos(0)), null);
-    assert.equal(inPark(pos(-141)), false);
-    assert.equal(inPark(pos(780)), false);
-    for (let m = -140; m < 780; m++) assert.ok(inPark(pos(m)) && noTraffic(pos(m)));
-    assert.ok(!noTraffic(pos(850)));
+test('turn starts at a new 2000–2500 m mark, never at the former 640 m gate', () => {
+  for (let i = 0; i <= 500; i++) {
+    const rand = () => (i + .5) / 501;
+    let gate = firstGate(false, rand);
+    assert.equal(gate + ENTRY, 2000 + i);
+    assert.ok(!inPark(640 - gate));
+    for (let lap = 0; lap < 4; lap++) {
+      const next = nextGate(gate, rand);
+      assert.ok(next - gate >= 2000 && next - gate <= 2500);
+      assert.equal((next-gate)%40, 0);
+      gate = next;
+    }
+  }
+  assert.equal(firstGate(true) + ENTRY, SHORT_TURN);
+  assert.ok(!inPark(ENTRY-1) && !inPark(EXIT));
+  assert.ok(parkTurn(710).slope < 0);
+  for (let p = ENTRY; p < EXIT; p++) assert.ok(inPark(p) && noTraffic(p));
+});
+
+test('automatic right turn is tangent to both streets and preserves three clear lanes', () => {
+  const end = cornerPose(TURN_LENGTH);
+  assert.deepEqual(cornerPose(-8), {x:0, z:8, angle:0});
+  assert.equal(end.angle, Math.PI / 2);
+  assert.ok(Math.abs(end.x - TURN_RADIUS) < 1e-10 && end.z === -TURN_RADIUS);
+  assert.equal(cornerPose(TURN_LENGTH+5).x, end.x+5);
+  for (let k=0; k<=TURN_LENGTH; k++) {
+    const { x, z, angle } = cornerPose(k);
+    const next = cornerPose(k+.01);
+    assert.ok(Math.abs(Math.hypot(next.x-x, next.z-z) - .01) < 1e-6);
+    for (const lane of [-3.2,0,3.2]) {
+      const r = Math.hypot(x+lane*Math.cos(angle)-TURN_RADIUS, z+lane*Math.sin(angle));
+      assert.ok(Math.abs(r-(TURN_RADIUS-lane)) < 1e-8);
+    }
   }
 });
 

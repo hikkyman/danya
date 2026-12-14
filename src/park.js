@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { junction } from './junction.js';
 import { parking } from './parking.js';
 
 // Постройки, растения и части фигур собираются один раз. Неподвижные
@@ -299,7 +300,7 @@ export function createPark({ canvasTexture, blob, grassChunkMat, segPlane }) {
     g.add(finish(), panel(width-.09,.9,x,y,.103,(c,w,h)=>{
       c.fillStyle=spring?'#f6cf47':'#104533'; c.fillRect(0,0,w,h);
       c.strokeStyle='#fff3c0';c.lineWidth=7;c.strokeRect(10,10,w-20,h-20);
-      letters(c,kind==='exit'?'←  ОДИНЦОВО':spring?'← НА РОДНИК':'ПАРК ЛАЗУТИНА  ↱',w/2,h/2+4,116,spring?'#26391f':'#fff6db',w-66);
+      letters(c,spring?'← НА РОДНИК':'←  ОДИНЦОВО',w/2,h/2+4,116,spring?'#26391f':'#fff6db',w-66);
     }));
     return g;
   }
@@ -307,6 +308,11 @@ export function createPark({ canvasTexture, blob, grassChunkMat, segPlane }) {
     const g=new THREE.Group();
     g.name='Парк Лазутина / '+index;
     g.userData.mode='park';
+    if (index === -4) {
+      g.userData.junction = true;
+      g.add(template('junction', () => junction({batch, panel, letters, pole, ball, cone, canvasTexture})));
+      return g;
+    }
     g.add(template('path',()=>{
       const group=new THREE.Group();
       group.add(segPlane(400,40,grassChunkMat,0,-.05,0),segPlane(10.6,40,pathMaterial,0,.012,0));
@@ -324,7 +330,7 @@ export function createPark({ canvasTexture, blob, grassChunkMat, segPlane }) {
       const kind=index===6||index===13?2:index===4||index===11?1:variant%2?3:0;
       g.add(template('furn'+kind,()=>furniture(kind)));
     }
-    const label=index===-3?'entry':index===9?'spring':index===17?'exit':null;
+    const label=index===9?'spring':index===17?'exit':null;
     if(label) g.add(template(label,()=>sign(label)));
     if(index===9) g.add(template('trail',()=>segPlane(26,2.9,soil,-18.25,-.015,2.8)));
     // На резком вираже шейдер сдвигает геометрию за исходный габарит.
