@@ -15,11 +15,11 @@ test('the car park occupies both sides of the two approach blocks only', () => {
   }
 });
 
-test('parking bays clear the 10.6 m bike path and do not overlap each other', () => {
+test('parking bays clear the 7.6 m cycleway and do not overlap each other', () => {
   for (const id of [-2,-1]) {
     const spaces = parkingPlan(id);
     for (const [i, s] of spaces.entries()) {
-      assert.ok(Math.abs(s.x) - s.width/2 >= 5.3 + 2);
+      assert.ok(Math.abs(s.x) - s.width/2 >= 3.8 + 3.5);
       assert.ok(Math.abs(s.z) + s.depth/2 <= 20);
       if (s.car) assert.ok(Math.abs(s.car.offset) + 1.11 < s.width/2);
       for (const t of spaces.slice(i + 1))

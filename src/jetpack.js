@@ -8,7 +8,7 @@ export function clearForJet(t, laneX, left) {
   const d = t.userData, p = t.position;
   if (left <= 0 || d.flung || Math.abs(p.x - laneX) > 1.5) return false;
   if (!['vehicle', 'gate', 'barrier', 'ped'].includes(d.type)) return false;
-  const half = d.type === 'vehicle' ? d.halfLen : d.pram ? 1.1 : 0.25;
+  const half = d.type === 'vehicle' ? d.halfLen : d.pram || d.cyclist ? 1.1 : 0.25;
   return p.z - half < 1 && p.z + half >= -left;
 }
 

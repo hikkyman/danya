@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { cornerPose, TURN_LENGTH, TURN_RADIUS as R } from './park-route.js';
+import { cornerPose, TURN_LENGTH, CROSS_CENTER } from './park-route.js';
 
 // Логика остаётся в координатах «полоса, дистанция». Перед отрисовкой
 // ставим шоссе и аллею перпендикулярно, а предметы между ними — по дуге.
@@ -57,122 +57,59 @@ export function createJunctionView() {
   };
 }
 
-// Разметку наносим в метрах на общую плоскость обеих улиц,
-// чтобы на повороте не было зазоров и мерцания асфальта.
-function junctionSurface(canvasTexture) {
-  const width = 80, depth = 80;
-  const map = canvasTexture(2048, 2048, (c,w,h) => {
-    c.scale(w/width,h/depth);
-    c.translate(width-R,depth);
-    const white = '#fff9e4', asphalt = '#545459';
-    c.fillStyle = '#779052'; c.fillRect(R-width,-depth,width,depth);
-    c.fillStyle = '#afa89b';
-    c.fillRect(-8,-depth,16,depth); c.fillRect(R-width,-R-8,width,16);
-    function arc(radius, weight, color) {
-      c.beginPath(); c.arc(R,0,radius,Math.PI,1.5*Math.PI);
-      c.lineWidth=weight; c.strokeStyle=color; c.stroke();
-    }
-    arc(R,15,'#afa89b');
-    c.fillStyle=asphalt;
-    c.fillRect(-5.3,-depth,10.6,depth); c.fillRect(R-width,-R-5.3,width,10.6);
-    arc(R,10.6,asphalt);
-    for (const side of [-1,1]) {
-      c.fillStyle=white;
-      c.fillRect(side*5.1,-depth,.13,depth-R-6);
-      c.fillRect(R-width,-R+side*5.1,width-R-6,.13);
-      for(let k=0;k<6;k++) {
-        c.fillRect(side*1.6,-R-15-8*k,.15,4.5);
-        c.fillRect(-15-8*k,-R+side*1.6,4.5,.15);
-      }
-      for(let k=-5;k<=5;k++) {
-        c.fillRect(k*.87-.24,-R-10,.48,2.65);
-        c.fillRect(-10,-R+k*.87-.24,2.65,.48);
-      }
-      c.setLineDash([2.4,2]); arc(R+side*1.6,.17,white); c.setLineDash([]);
-    }
-    arc(R-5.08,.17,white);
-    // Указатели на внешней кромке не закрывают рубли в центре.
-    for (let d=3;d<TURN_LENGTH;d+=5) {
-      const p=cornerPose(d);
-      c.save(); c.translate(p.x,p.z); c.rotate(p.angle);
-      for(const x of [-4.45,4.45]) {
-        c.fillStyle='#ffdd60'; c.beginPath();
-        c.moveTo(x-.45,.95);c.lineTo(x-.45,.07);c.lineTo(x,-.93);
-        c.lineTo(x+.45,.07);c.lineTo(x+.45,.95);c.lineTo(x,.08);c.closePath();c.fill();
-      }
-      c.restore();
-    }
+// На перекрёстке тот же асфальт, разметка и светофоры, что в городе.
+// Укороченный правый рукав стыкуется с началом велодорожки.
+export function cityJunction(root, previous, kit) {
+  const { roadKit, curbSegment, segPlane, asphaltMat, grassChunkMat, laneArrow, mergeStatic, box } = kit;
+  const crossing = new THREE.Group();
+  const end = CROSS_CENTER;
+  roadKit(crossing, 'oneway', { gapL:true, gapR:true, parkArm:end });
+  crossing.add(segPlane(10.6, end-20, asphaltMat, 0, .012, (end+20)/2));
+  for (const side of [-1,1]) {
+    curbSegment(crossing, side, 20, end);
+    for(let x=-4.4; x<4.5; x+=1.1)
+      crossing.add(box(.6,.016,3.2,0xe8e8e8,x,.028,side*9));
+  }
+  crossing.add(box(10,.016,.38,0xeeeeee,0,.028,12.1));
+  for (const side of [-1,0,1]) {
+    const arrow=laneArrow(side===1?'right':'straight');
+    arrow.position.set(side*3.2,.035,16.45);
+    crossing.add(arrow);
+  }
+  // Закрываем грунтом только пространство до велодорожки.
+  crossing.add(segPlane(200+end, end+20, grassChunkMat, (end-200)/2, -.05, (end-20)/2));
+  crossing.position.z = TURN_LENGTH/2-end;
+  mergeStatic(crossing);
+  root.add(crossing);
+  root.userData.mergedMeshes = crossing.userData.mergedMeshes;
+
+  // На прямом продолжении шоссе повторяем оба реальных квартала вместе
+  // с тротуарами и фонарями. Буферы этих мешей общие до удаления перекрёстка.
+  const sources = previous.map(block => {
+    const meshes = block.userData.mergedMeshes;
+    root.userData.mergedMeshes.push(...meshes);
+    block.userData.mergedMeshes = [];
+    return meshes;
   });
-  map.anisotropy=8;
-  const surface = new THREE.Mesh(new THREE.PlaneGeometry(width,depth),new THREE.MeshLambertMaterial({map}));
-  surface.rotation.x=-Math.PI/2;
-  surface.position.set(R-width/2,.012,-depth/2);
-  surface.receiveShadow=true;
-  return surface;
+  const ahead = new THREE.Group();
+  ahead.name = 'Продолжение шоссе';
+  for (let i=0; i<4; i++) {
+    for (const mesh of sources[i%2]) {
+      const copy = mesh.clone();
+      copy.position.z -= end - TURN_LENGTH/2 + (i+1)*40;
+      copy.castShadow = false;
+      ahead.add(copy);
+    }
+  }
+  root.add(ahead);
 }
 
-export function junction({batch, panel, letters, pole, ball, cone, canvasTexture}) {
+export function junctionSign({batch, panel, letters, pole}) {
   const group = new THREE.Group(), b = batch();
   group.name = 'Перекрёсток • Парк Лазутина';
-  group.add(junctionSurface(canvasTexture));
   const steel=0x35414a, grey=0x6a7072;
-  // Шоссе уходит прямо за светофоры, поперечная улица — налево.
-  b.box(0x647c43,-80,-.21,-114,210,.21,228);
-  b.box(0x4f5157,0,-.09,-150,10.6,.19,140);
-  b.box(0x4f5157,R-145,-.09,-R,130,.19,10.6);
-  for(let i=0;i<14;i++) for(const s of [-1,1]) {
-    b.box(0xfff8de,s*1.6,.014,-83-8*i,.15,.018,4.6);
-    b.box(0xfff8de,R-83-8*i,.014,-R+s*1.6,4.6,.018,.15);
-  }
-  const lamps = batch();
-  function light(x,z) {
-    b.part(pole,steel,x,1.83,z,.083,3.7,.083);
-    b.box(0x151e21,x,3.63,z,.67,1.72,.38);
-    for(let k=0;k<3;k++) {
-      (k===2 ? lamps : b).part(ball, k===2 ? 0x1bff82 : 0x283335,
-        x,4.14-k*.51,z+.20,.218,.218,.093);
-      b.box(steel,x,4.39-k*.51,z+.21,.54,.055,.34);
-    }
-  }
-  for (const side of [-1,1]) {
-    light(side*6.25,-3.6);
-    light(side*6.5,-R-7.2);
-  }
-  const green = lamps.finish();
-  green.material = new THREE.MeshBasicMaterial({vertexColors:true});
-  green.castShadow = green.receiveShadow = false;
-  group.add(green);
-  // За проездом остаётся фон города. Объекты не попадают в список препятствий.
-  for (const side of [-1,1]) {
-    for(let i=0;i<7;i++) {
-      const x=side*(16.8+(i%3)), z=-R-21-i*18, height=13+(i%4)*4;
-      b.box([0xc6c5bb,0xaa9585,0xcdbba2][i%3],x,height/2,z,12.7,height,15);
-      b.box(0x696b70,x,height,z,13,.42,15.35);
-      for(let floor=3;floor<height-1;floor+=3.1) {
-        for(let k=-2;k<=2;k++) {
-          b.box(0x415868,x+k*2.42,floor,z+7.55,1.43,1.44,.13);
-          b.box(0x405563,x-side*6.38,floor,z+k*2.65,.16,1.51,1.44);
-        }
-      }
-    }
-    for(let i=0;i<6;i++) {
-      const z=-R-12-i*15;
-      b.part(pole,grey,side*7,3.7,z,.094,7.4,.094);
-      b.line(grey,[side*7,7.33,z],[side*4.9,8,z],.13);
-      b.box(steel,side*4.7,8,z,1,.14,.4);
-    }
-    for(let j=0;j<17;j++) {
-      const x=-16-j*3.7, z=-R+side*(12+(j%3)*2.4);
-      b.part(pole,0x674832,x,3,z,.22,6,.22);
-      b.part(ball,0x4b7434,x,6+j%3,z,3.95,4.6,3.95);
-    }
-  }
-  for(let j=0;j<5;j++) {
-    const x=-13-j*3.9;
-    b.part(cone,0x2c5838,x,4.4,-4,2.85,9+j%3,2.85);
-  }
   // Зелёный указатель с белой стрелкой обращён к подъезжающему Дане.
-  const x=11.55, z=-6.1;
+  const x=12.55, z=-4.8;
   for(const dx of [-2.3,2.3]) b.part(pole,grey,x+dx,1.9,z,.096,3.8,.096);
   b.box(steel,x,3.48,z,7.72,1.83,.16);
   group.add(b.finish(),panel(7.6,1.75,x,3.48,z+.093,(c,w,h)=>{

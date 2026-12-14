@@ -1,10 +1,11 @@
 import * as THREE from 'three';
-import { junction } from './junction.js';
+import { junctionSign } from './junction.js';
+import { PARK_LANES } from './park-route.js';
 import { parking } from './parking.js';
 
 // Постройки, растения и части фигур собираются один раз. Неподвижные
 // цветные детали каждого шаблона отправляются в GPU одним мешем.
-export function createPark({ canvasTexture, blob, grassChunkMat, segPlane }) {
+export function createPark({ canvasTexture, blob, grassChunkMat, segPlane, asphaltMat }) {
   const paint = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
   const cube = new THREE.BoxGeometry(), ball = new THREE.IcosahedronGeometry(1, 0);
   const oval = new THREE.IcosahedronGeometry(1, 1), cone = new THREE.ConeGeometry(1, 1, 8);
@@ -66,8 +67,7 @@ export function createPark({ canvasTexture, blob, grassChunkMat, segPlane }) {
     c.fillText(text,x,y,width);
   }
   const wood = 0x392e2b, roof = 0x43383b, plaster = 0xf3e9d6, glass = 0x314e56;
-  // Фасад со стороны города. Высота и ширина проезда учитывают камеру,
-  // три полосы и прыжок на пружине.
+  // Фасад со стороны города. Под аркой помещается камера даже при прыжке.
   function gate() {
     const g = new THREE.Group(), {box,line,finish,part} = batch();
     function windowAt(x,y,z,w,h) {
@@ -174,31 +174,40 @@ export function createPark({ canvasTexture, blob, grassChunkMat, segPlane }) {
     return g;
   }
   const pathMaterial = new THREE.MeshLambertMaterial({map:canvasTexture(512,2048,(c,w,h)=>{
-    c.fillStyle='#827f78'; c.fillRect(0,0,w,h);
+    c.fillStyle='#676865'; c.fillRect(0,0,w,h);
     for(let i=0;i<41000;i++){
-      c.fillStyle=i%2?'#38383622':'#fff7e424';
+      c.fillStyle=i%2?'#33332f36':'#fff7e432';
       c.fillRect(Math.random()*w,Math.random()*h,1.6,1.5);
     }
-    // Пятна света и полутени от крон на боковых полосах.
     for (let j=0;j<24;j++) {
       const x=j%2?50:462,y=Math.random()*h;
-      c.fillStyle='#182e290a';c.beginPath();
+      c.fillStyle='#182e2912';c.beginPath();
       for (let i=0;i<125;i++) {
         const px=x+(Math.random()-.5)*309, py=y+(Math.random()-.5)*123;
         c.moveTo(px+21,py);c.ellipse(px,py,21,10,-.53,0,Math.PI*2);
       }
       c.fill();
     }
-    c.fillStyle='#f9f7dc';
-    for(const x of [14,492]) c.fillRect(x,0,6,h);
-    for(const x of [174,334]) for(let i=0;i<8;i++) c.fillRect(x,i*256+56,4,98);
-    c.strokeStyle='#fffce2';c.lineWidth=4;c.lineCap='round';
-    for(const x of [96,256,416]){
-      c.beginPath();c.moveTo(x,982);c.lineTo(x,905);c.moveTo(x-16,930);c.lineTo(x,905);c.lineTo(x+16,930);c.stroke();
-      for(const v of [-1,1]){c.beginPath();c.arc(x+v*21,1050,14,0,Math.PI*2);c.stroke();}
-      c.beginPath();c.moveTo(x-21,1050);c.lineTo(x-8,1029);c.lineTo(x+14,1029);c.lineTo(x,1050);c.closePath();
-      c.moveTo(x,1050);c.lineTo(x-12,1022);c.moveTo(x-17,1022);c.lineTo(x-6,1022);
-      c.moveTo(x+21,1050);c.lineTo(x+11,1019);c.lineTo(x+20,1019);c.stroke();
+    c.fillStyle='#fffcee';
+    for (const x of [10,494]) c.fillRect(x,0,8,h);
+    for (let i=0;i<10;i++) c.fillRect(252,i*h/10+10,8,114);
+    // Правостороннее движение. Встречный трафарет читается с другой стороны.
+    function stencil(x,y,angle) {
+      c.save(); c.translate(x,y); c.rotate(angle);
+      c.fillStyle=c.strokeStyle='#fffdf1'; c.lineWidth=8;
+      c.lineJoin='round';c.lineCap='round';
+      c.beginPath();
+      for(const [u,v] of [[0,-145],[48,-84],[22,-84],[9,-102],[9,-32],[-9,-32],[-9,-102],[-22,-84],[-48,-84]]) c.lineTo(u,v);
+      c.closePath();c.fill();
+      c.scale(1,1.42);
+      for (const v of [-1,1]) {c.beginPath();c.arc(v*41,59,25,0,Math.PI*2);c.stroke();}
+      c.beginPath();c.moveTo(-41,59);c.lineTo(-19,23);c.lineTo(28,23);c.lineTo(-2,59);c.closePath();
+      c.moveTo(-2,59);c.lineTo(-23,14);c.moveTo(-32,14);c.lineTo(-13,14);
+      c.moveTo(41,59);c.lineTo(25,5);c.lineTo(42,5);c.stroke();
+      c.restore();
+    }
+    for(const y of [352,1376]) {
+      stencil(134,y,Math.PI); stencil(378,y,0);
     }
   })});
   pathMaterial.map.anisotropy = 8;
@@ -310,12 +319,31 @@ export function createPark({ canvasTexture, blob, grassChunkMat, segPlane }) {
     g.userData.mode='park';
     if (index === -4) {
       g.userData.junction = true;
-      g.add(template('junction', () => junction({batch, panel, letters, pole, ball, cone, canvasTexture})));
+      g.add(template('junction', () => junctionSign({batch, panel, letters, pole})));
       return g;
     }
-    g.add(template('path',()=>{
+    const exit = index===19;
+    g.add(template(exit?'return':'path',()=>{
       const group=new THREE.Group();
-      group.add(segPlane(400,40,grassChunkMat,0,-.05,0),segPlane(10.6,40,pathMaterial,0,.012,0));
+      group.add(segPlane(400,40,grassChunkMat,0,-.057,0,2));
+      const surface=segPlane(exit?10.6:7.6,40,exit?asphaltMat:pathMaterial,0,.012,0,2);
+      group.add(surface);
+      if(exit) {
+        const b=batch(), pos=surface.geometry.attributes.position;
+        for (let i=0;i<pos.count;i++) {
+          const width=3.8+1.5*THREE.MathUtils.smoothstep(pos.getY(i),-20,4);
+          pos.setX(i, Math.sign(pos.getX(i))*width);
+        }
+        for(const side of [-1,1]) {
+          for(const z of [-8,-16]) b.box(0xf7f4ef,side*1.6,.038,z,.15,.025,3);
+          for(let z=-20;z<20;z+=2) {
+            const edge=z=>[side*(3.56+1.44*THREE.MathUtils.smoothstep(-z,-20,4)),.039,z];
+            b.line(0xf7f4ef,edge(z),edge(z+2),.14,.02);
+          }
+        }
+        for(const z of [18,12,6,0]) b.box(0xf7f4ef,0,.038,z,.13,.025,2.25);
+        group.add(b.finish());
+      }
       return group;
     }));
     const variant=(index+6)%5;
@@ -326,7 +354,9 @@ export function createPark({ canvasTexture, blob, grassChunkMat, segPlane }) {
         batch, panel, letters, canvasTexture, segPlane, pole, ball, cone,
       })));
     } else {
-      g.add(template('grove'+variant,()=>grove(variant)));
+      const trees=template('grove'+variant,()=>grove(variant));
+      if(index===-3) trees.scale.x=.65;
+      g.add(trees);
       const kind=index===6||index===13?2:index===4||index===11?1:variant%2?3:0;
       g.add(template('furn'+kind,()=>furniture(kind)));
     }
@@ -409,7 +439,93 @@ export function createPark({ canvasTexture, blob, grassChunkMat, segPlane }) {
     g.add(blob(pram?1.72:1.2,pram?3.2:1.22,.52,true));
     return g;
   }
-  function visitor({pram,variant,toward,lane}) {
+  const rim = new THREE.TorusGeometry(.331,.034,6,24);
+  const axisX = new THREE.Quaternion().setFromAxisAngle(unit, Math.PI/2);
+  const kit = [0xf06a32,0x40b8bf,0xffc337,0xc2416b,0x497ee5];
+  // Местная модель смотрит вдоль +Z. Колёса и ноги вращаются независимо.
+  function buildCyclist(variant) {
+    const g = new THREE.Group(), b = batch(), color = kit[variant];
+    const dark = 0x212d39, skin = 0xe9ae83;
+    for (const z of [-.55,.55]) {
+      const w=batch();
+      w.part(rim,dark,0,0,0,1,1,1,axisX);
+      w.part(rim,0xa1b2b6,0,0,0,.92,.92,.92,axisX);
+      for(let i=0;i<6;i++) {
+        const a=i*Math.PI/6,y=Math.cos(a)*.31,d=Math.sin(a)*.31;
+        w.line(0xb5b5a7,[0,-y,-d],[0,y,d],.009);
+      }
+      w.part(oval,0x151e25,0,0,0,.088,.045,.045);
+      const mesh=w.finish();
+      mesh.name=z<0?'rear':'front';mesh.position.set(0,.366,z);g.add(mesh);
+    }
+    const seat=[0,.935,-.174], fork=[0,.895,.36], crank=[0,.355,0];
+    for(const s of [-1,1]) {
+      b.line(color,[.065*s,.366,-.55],seat,.035);
+      b.line(color,[.065*s,.366,-.55],crank,.042);
+      b.line(dark,[.062*s,.366,.55],fork,.056);
+    }
+    b.line(color,seat,fork,.056);
+    b.line(color,crank,fork,.067);
+    b.line(color,crank,seat,.055);
+    b.line(dark,fork,[0,1.078,.495],.045);
+    b.line(dark,[-.30,1.078,.495],[.30,1.078,.495],.036);
+    b.part(oval,dark,0,.963,-.174,.135,.06,.19);
+    b.part(oval,dark,0,1.074,-.15,.174,.138,.16);
+    const lean=new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1,0,0),.73);
+    b.part(oval,color,0,1.31,.046,.236,.385,.166,lean);
+    b.part(oval,0xffffff,0,1.238,-.019,.242,.069,.17,lean);
+    for(const s of [-1,1]) {
+      const elbow=[s*.274,1.246,.284];
+      b.line(color,[s*.158,1.457,.19],elbow,.114,.107,true);
+      b.line(skin,elbow,[s*.235,1.078,.495],.084,.082,true);
+      b.part(oval,dark,s*.235,1.08,.495,.069,.069,.069);
+    }
+    b.part(oval,skin,0,1.616,.324,.14,.17,.14);
+    b.part(oval,dark,0,1.644,.394,.152,.057,.095);
+    b.part(oval,0xf1ede0,0,1.741,.313,.177,.126,.209);
+    for(const x of [-.074,.074]) b.part(oval,dark,x,1.818,.32,.029,.045,.135);
+    const frame=b.finish(); frame.material=sunlit; g.add(frame,blob(1.45,2.6,.48,true));
+    for(let leg=0;leg<2;leg++) for(const part of ['thigh','shin','shoe']){
+      const mesh=new THREE.Mesh(part==='shoe'?oval:pole,part==='thigh'?shorts:part==='shoe'?shoes:calves);
+      mesh.name=part+leg;g.add(mesh);
+    }
+    return g;
+  }
+  const shorts=new THREE.MeshLambertMaterial({color:0x252d40});
+  const calves=new THREE.MeshLambertMaterial({color:0xe9ae83});
+  const shoes=new THREE.MeshLambertMaterial({color:0xf5f4eb});
+  function pedal(d,dt) {
+    d.phase+=dt*5.25;
+    for(const w of d.wheels) w.rotation.x+=dt*4.2/.366;
+    for(let i=0;i<2;i++){
+      const angle=d.phase+i*Math.PI, x=(i?1:-1)*.128;
+      const footY=.392+Math.sin(angle)*.169, footZ=Math.cos(angle)*.169;
+      const y=footY-1.054,z=footZ+.145;
+      const h=Math.sqrt(Math.max(0,.44**2/(y*y+z*z)-.25));
+      const kneeY=1.054+y*.5+z*h,kneeZ=-.145+z*.5-y*h;
+      const {thigh,shin,shoe}=d.legs[i];
+      thigh.position.set(x,(1.054+kneeY)*.5,(kneeZ-.145)*.5);
+      thigh.rotation.x=Math.atan2(kneeZ+.145,kneeY-1.054);
+      thigh.scale.set(.085,.457,.085);
+      shin.position.set(x,(kneeY+footY)*.5,(kneeZ+footZ)*.5);
+      shin.rotation.x=Math.atan2(footZ-kneeZ,footY-kneeY);
+      shin.scale.set(.058,.45,.058);
+      shoe.position.set(x,footY,footZ+.038); shoe.scale.set(.069,.053,.134);
+    }
+  }
+  function cyclist(variant,toward,lane) {
+    const v=template('cyclist'+variant,()=>buildCyclist(variant));
+    v.rotation.y=toward?0:Math.PI;
+    v.name=toward?'Встречный велосипедист':'Попутный велосипедист';
+    Object.assign(v.userData,{type:'ped',park:true,cyclist:true,lane,moving:false,
+      walkSpeed:toward?4.2:-4.2,walked:0,phase:variant,
+      wheels:['front','rear'].map(k=>v.getObjectByName(k)),
+      legs:[0,1].map(i=>({thigh:v.getObjectByName('thigh'+i),shin:v.getObjectByName('shin'+i),shoe:v.getObjectByName('shoe'+i)}))});
+    pedal(v.userData,0);
+    return v;
+  }
+  function visitor({pram,variant,toward,lane,cyclist: riding}) {
+    if(riding) return cyclist(variant,toward,lane);
     const v=template('person'+pram+variant,()=>buildVisitor(pram,variant));
     v.rotation.y=toward?0:Math.PI;
     v.name=pram?'Прогулка с коляской':'Пешеход';
@@ -426,8 +542,14 @@ export function createPark({ canvasTexture, blob, grassChunkMat, segPlane }) {
     // безопасный промежуток между соседними группами.
     if (d.passed) {
       const progress = THREE.MathUtils.smoothstep(t.position.z - d.contactZ, 0, d.pram ? 1.14 : .75);
-      t.position.x = (d.lane-1)*3.2 + d.yieldSide * (d.pram ? 1.18 : .97) * progress;
+      t.position.x = PARK_LANES[d.lane] + d.yieldSide * (d.pram ? 1.18 : .97) * progress;
       t.rotation.y = (d.walkSpeed > 0 ? 0 : Math.PI) + d.yieldSide * .19 * Math.sin(progress * Math.PI);
+    }
+    if (d.cyclist) {
+      // Вдали смещение мало. К месту встречи скорость достигает 4,2 м/с.
+      t.position.z+=d.walkSpeed*dt*THREE.MathUtils.smoothstep(t.position.z,-60,-15);
+      pedal(d,dt);
+      return;
     }
     const delta=Math.min(Math.abs(d.walkSpeed)*dt,6-d.walked);
     d.walked+=delta;
