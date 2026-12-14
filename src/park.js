@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { junctionSign } from './junction.js';
-import { PARK_LANES } from './park-route.js';
+import { PARK_LANES, ENTRY, RETURN_START, TURN_LENGTH } from './park-route.js';
 import { parking } from './parking.js';
 
 // Постройки, растения и части фигур собираются один раз. Неподвижные
@@ -214,7 +214,7 @@ export function createPark({ canvasTexture, blob, grassChunkMat, segPlane, aspha
   const soil = new THREE.MeshLambertMaterial({color:0xb69d73});
   // Чередование просветов и плотных посадок. Сосны, берёзы и подлесок
   // используют один буфер на вариант участка, в том числе на повторном круге.
-  function grove(index) {
+  function grove(index, corner) {
     const {part,box,line,finish}=batch();
     let n = 459 + index*174;
     const rand = () => (n = Math.imul(n,1664525)+1013904223 >>> 0)/4294967296;
@@ -223,11 +223,11 @@ export function createPark({ canvasTexture, blob, grassChunkMat, segPlane, aspha
       // Ещё два яруса за стволами скрывают горизонт в поворотах.
       for (let j=0;j<10;j++) {
         const z=-18+j*4;
-        part(ball,choose([0x244735,0x355636,0x2b523a]),s*(23+rand()*4),2,z,6,6+rand()*4,6.4);
+        part(ball,choose([0x244735,0x355636,0x2b523a]),s*((corner?16:23)+rand()*4),2,z,corner?3:6,6+rand()*4,6.4);
         part(ball,choose([0x386134,0x436732,0x507631]),s*(13+rand()*5),1,z,3.5,2+rand()*2,3.7);
       }
       for(let j=0;j<34;j++) {
-        const near=j<7, x=s*(near?8.9+rand()*3:12+rand()*29);
+        const near=j<7, x=s*(near?8.9+rand()*3:12+rand()*(corner?7:29));
         const z=near?-17.5+j*5.75+rand()*2:rand()*40-20;
         const h=(near?9:10)+rand()*9;
         const birch=rand()<.29, pine=!birch && rand()<.46, r=.14+rand()*.15;
@@ -250,7 +250,7 @@ export function createPark({ canvasTexture, blob, grassChunkMat, segPlane, aspha
       }
       for(let j=0;j<80;j++){
         const r=.27+rand()*1.7;
-        part(ball,choose([0x436b2b,0x355e39,0x6c8d38,0x819b46]),s*(8.4+rand()*15),r*.22,rand()*40-20,r*1.17,r*.84,r);
+        part(ball,choose([0x436b2b,0x355e39,0x6c8d38,0x819b46]),s*(8.4+rand()*(corner?11:15)),r*.22,rand()*40-20,r*1.17,r*.84,r);
       }
       for(let j=0;j<32;j++){
         const x=s*(5.8+rand()*2.1),z=rand()*40-20;
@@ -299,17 +299,15 @@ export function createPark({ canvasTexture, blob, grassChunkMat, segPlane, aspha
     }
     return finish();
   }
-  function sign(kind) {
+  function springSign() {
     const g=new THREE.Group(), {box,finish}=batch();
-    const spring=kind==='spring', x=spring?-6.8:6.92;
-    const y=spring?2.24:3.08;
-    const width=spring?2.45:3.65;
+    const x=-6.8, y=2.24, width=2.45;
     box(wood,x,y*.5,0,.16,y,.15);
     box(wood,x,y,0,width,.99,.19);
     g.add(finish(), panel(width-.09,.9,x,y,.103,(c,w,h)=>{
-      c.fillStyle=spring?'#f6cf47':'#104533'; c.fillRect(0,0,w,h);
+      c.fillStyle='#f6cf47'; c.fillRect(0,0,w,h);
       c.strokeStyle='#fff3c0';c.lineWidth=7;c.strokeRect(10,10,w-20,h-20);
-      letters(c,spring?'← НА РОДНИК':'←  ОДИНЦОВО',w/2,h/2+4,116,spring?'#26391f':'#fff6db',w-66);
+      letters(c,'← НА РОДНИК',w/2,h/2+4,116,'#26391f',w-66);
     }));
     return g;
   }
@@ -317,12 +315,15 @@ export function createPark({ canvasTexture, blob, grassChunkMat, segPlane, aspha
     const g=new THREE.Group();
     g.name='Парк Лазутина / '+index;
     g.userData.mode='park';
-    if (index === -4) {
+    const start=(index-.5)*TURN_LENGTH;
+    if (start===ENTRY || start===RETURN_START) {
+      const direction = index < 0 ? 1 : -1;
+      g.userData.direction = direction;
       g.userData.junction = true;
-      g.add(template('junction', () => junctionSign({batch, panel, letters, pole})));
+      g.add(template('junction'+direction, () => junctionSign({batch, panel, letters, pole}, direction)));
       return g;
     }
-    const exit = index===19;
+    const exit = start === RETURN_START - TURN_LENGTH;
     g.add(template(exit?'return':'path',()=>{
       const group=new THREE.Group();
       group.add(segPlane(400,40,grassChunkMat,0,-.057,0,2));
@@ -354,17 +355,16 @@ export function createPark({ canvasTexture, blob, grassChunkMat, segPlane, aspha
         batch, panel, letters, canvasTexture, segPlane, pole, ball, cone,
       })));
     } else {
-      const trees=template('grove'+variant,()=>grove(variant));
-      if(index===-3) trees.scale.x=.65;
-      g.add(trees);
+      // У перекрёстка оставляем место для домов за дальней кромкой рощи.
+      // Ближние посадки остаются на том же расстоянии от оси дороги.
+      const corner = index===-3 || exit;
+      g.add(template((corner?'edge':'grove')+variant,()=>grove(variant,corner)));
       const kind=index===6||index===13?2:index===4||index===11?1:variant%2?3:0;
       g.add(template('furn'+kind,()=>furniture(kind)));
     }
-    const label=index===9?'spring':index===17?'exit':null;
-    if(label) g.add(template(label,()=>sign(label)));
-    if(index===9) g.add(template('trail',()=>segPlane(26,2.9,soil,-18.25,-.015,2.8)));
+    if(index===9) g.add(template('spring',springSign),template('trail',()=>segPlane(26,2.9,soil,-18.25,-.015,2.8)));
     // На резком вираже шейдер сдвигает геометрию за исходный габарит.
-    if(index===0 || label) g.traverse(m=>{ if(m.isMesh) m.frustumCulled=false; });
+    if(index===0 || index===9) g.traverse(m=>{ if(m.isMesh) m.frustumCulled=false; });
     return g;
   }
   const tire = new THREE.TorusGeometry(.145,.031,5,14);

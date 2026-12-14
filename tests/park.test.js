@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { firstGate, nextGate, parkRow, inPark, noTraffic, parkTurn, meetsWalker, ENTRY, EXIT, SHORT_TURN, cornerPose, TURN_RADIUS, TURN_LENGTH, TURN_LEAD, CROSS_CENTER,
-  MERGE, SPLIT, laneX, onCycleway, CITY_LANES, PARK_LANES, profile, WAVES } from '../src/park-route.js';
+import { firstGate, nextGate, parkRow, inPark, noTraffic, junctionAt, RETURN_START, meetsWalker, ENTRY, EXIT, SHORT_TURN, cornerPose, TURN_RADIUS, TURN_LENGTH, TURN_LEAD, CROSS_CENTER,
+  MERGE, SPLIT, laneX, onCycleway, CITY_LANES, PARK_LANES, profile, terrain, BENDS, HILLS } from '../src/park-route.js';
 import { clearForJet } from '../src/jetpack.js';
 
 test('turn starts at a new 2000–2500 m mark, never at the former 640 m gate', () => {
@@ -19,7 +19,8 @@ test('turn starts at a new 2000–2500 m mark, never at the former 640 m gate', 
   }
   assert.equal(firstGate(true) + ENTRY, SHORT_TURN);
   assert.ok(!inPark(ENTRY-1) && !inPark(EXIT));
-  assert.ok(parkTurn(710).slope < 0);
+  assert.deepEqual(junctionAt(ENTRY), {start:ENTRY,direction:1});
+  assert.deepEqual(junctionAt(EXIT), {start:RETURN_START,direction:-1});
   for (let p = ENTRY; p < EXIT; p++) assert.ok(inPark(p) && noTraffic(p));
 });
 
@@ -41,13 +42,32 @@ test('automatic right turn is tangent to both streets and fits the intersection'
   }
 });
 
+test('the left exit turns onto a parallel city road with no position or heading jump', () => {
+  assert.equal(RETURN_START + TURN_LENGTH, EXIT);
+  for (let k = -4; k <= TURN_LENGTH + 4; k += .125) {
+    const at = RETURN_START + k;
+    const {start, direction} = junctionAt(at);
+    const pose = cornerPose(at-start, direction);
+    const right = cornerPose(k);
+    assert.ok(Math.abs(pose.x + right.x) < 1e-8);
+    assert.equal(pose.z, right.z);
+    assert.ok(Math.abs(pose.angle + right.angle) < 1e-8);
+    assert.ok(noTraffic(at));
+    const next = cornerPose(k+.001, direction);
+    assert.ok(Math.abs(next.angle-pose.angle)<.0001);
+    assert.ok(Math.abs(Math.hypot(next.x-pose.x,next.z-pose.z)-.001)<1e-7);
+  }
+  assert.equal(cornerPose(TURN_LENGTH,-1).angle,-Math.PI/2);
+  assert.ok(SPLIT <= RETURN_START);
+});
+
 test('three city lanes merge into two signed cycle lanes and split back smoothly', () => {
   assert.equal(onCycleway(ENTRY),false);
   assert.equal(onCycleway(ENTRY+TURN_LENGTH),true);
   assert.equal(onCycleway(EXIT),false);
   for (const lane of [0,1,2]) {
     assert.equal(laneX(lane,MERGE),CITY_LANES[lane]);
-    for (const p of [-140,-80,0,275,600,740])
+    for (const p of [-140,-80,0,275,600,700])
       assert.equal(laneX(lane,p),PARK_LANES[Math.min(1,lane)]);
     assert.equal(laneX(lane,SPLIT),CITY_LANES[lane]);
   }
@@ -57,20 +77,31 @@ test('three city lanes merge into two signed cycle lanes and split back smoothly
   }
 });
 
-test('long park bends and grades join level, with two 10 m crests', () => {
-  const [bend,hill]=WAVES;
-  for(const w of WAVES) {
-    for(const at of [-140,0,678,EXIT])assert.deepEqual(profile(at,w),{offset:0,slope:0,curvature:0});
-    for(let p=0;p<=670;p++) {
-      const rate=(profile(p+.01,w).offset-profile(p-.01,w).offset)/.02;
-      assert.ok(Math.abs(rate-profile(p,w).slope)<.00002);
-      assert.ok(Math.abs(profile(p,bend).curvature)<1/170);
-      assert.ok(Math.abs(profile(p,hill).slope)<.106);
+test('gentle and steep climbs alternate with smooth crests and a flat exit', () => {
+  assert.equal(HILLS.length,4);
+  for(const [i,hill] of HILLS.entries()) {
+    const {start,length,amplitude}=hill;
+    if(i>0) assert.equal(start,HILLS[i-1].start+HILLS[i-1].length);
+    const top = start + length/2;
+    assert.equal(terrain(top).offset,amplitude*2);
+    for(const point of [start,top,start+length]) {
+      assert.ok(Math.abs(terrain(point).slope)<1e-9);
+      assert.ok(Math.abs(terrain(point+.001).offset-terrain(point-.001).offset)<1e-7);
     }
+    const ascent=terrain(start+length/4).slope;
+    const descent=terrain(start+length*.75).slope;
+    assert.ok(Math.abs(ascent+descent)<1e-8);
+    if (i%2===0) assert.ok(ascent>.08 && ascent<.11);
+    else assert.ok(ascent>.30 && ascent<.33);
   }
-  for(const top of [196,496]) {
-    assert.equal(profile(top,hill).offset,10);
-    assert.ok(profile(top-75,hill).slope>.1 && profile(top+75,hill).slope<-.1);
+  for(let p=0;p<RETURN_START;p++){
+    const slope=(terrain(p+.001).offset-terrain(p-.001).offset)/.002;
+    assert.ok(Math.abs(slope-terrain(p).slope)<.00001);
+    assert.ok(Math.abs(profile(p,BENDS).curvature)<1/170);
+  }
+  for(let p=RETURN_START-80; p<=EXIT+30; p++) {
+    assert.equal(terrain(p).offset,0);
+    assert.equal(profile(p,BENDS).offset,0);
   }
 });
 

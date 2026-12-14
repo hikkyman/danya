@@ -1,6 +1,6 @@
 import { createPark } from './park.js';
-import { createJunctionView, cityJunction } from './junction.js';
-import { firstGate, nextGate, parkRow, inPark, noTraffic, parkTurn, meetsWalker, ENTRY, EXIT, TURN_LENGTH, TURN_LEAD, CITY_LANES as LANES, PARK_LANES, onCycleway, MERGE, laneX, WAVES, profile } from './park-route.js';
+import { createJunctionView, cityJunction, extendStreet } from './junction.js';
+import { firstGate, nextGate, parkRow, inPark, noTraffic, junctionAt, RETURN_START, meetsWalker, ENTRY, EXIT, TURN_LENGTH, TURN_LEAD, CITY_LANES as LANES, PARK_LANES, onCycleway, MERGE, laneX, HILLS, BENDS, profile, terrain } from './park-route.js';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -16,14 +16,17 @@ import { loadChaser, CHASER } from './runner.js';
 // (x — сколько метров до начала перехода, y — его длина, zw — на сколько меняется кривизна). Переход начинается
 // за туманом и едет навстречу вместе с дорогой, поэтому город на глазах не гнётся: это обычный поворот.
 const BEND_SLOTS = 4;
-const turn = { value: new THREE.Vector2(0, 0) }, noTurn = { value: new THREE.Vector2() };
 const mkSlots = () => Array.from({ length: BEND_SLOTS }, () => new THREE.Vector4(1e4, 1, 0, 0));
 // В парке профиль фиксирован в координатах трассы. По горизонтали
 // вычитаем касательную под колёсами, по высоте сохраняем видимый уклон.
 const trail = { value: new THREE.Vector4() }, noTrail = { value: new THREE.Vector4(-10000,0,0,0) };
 const cityBend = { value: new THREE.Vector2() };
-const waveShader = ({start, length, amplitude}) =>
-  `(${amplitude.toFixed(2)} * (1.0 - cos(clamp((station - ${start.toFixed(2)}) * ${2*Math.PI/length}, 0.0, 12.56637061436))))`;
+const waveShader = ({start, length, amplitude, cycles = 1}) =>
+  `(${amplitude.toFixed(3)} * (1.0 - cos(clamp((station - ${start.toFixed(2)}) * ${2*Math.PI/length}, 0.0, ${2*Math.PI*cycles}))))`;
+// Считаем только одну высоту на вершину, в том числе в роще и на предметах.
+const hillsShader = HILLS.map(hill =>
+  `if (station < ${(hill.start + hill.length).toFixed(1)}) return ${waveShader(hill)};`
+).join('\n');
 const skyH = { value: 1000 }; // высота кадра в пикселях — чтобы дымка знала, какое небо за каждой точкой
 const bend = { value: new THREE.Vector2(0, 0) }, noBend = { value: new THREE.Vector2(0, 0) };
 const bendT = { value: mkSlots() }, noBendT = { value: mkSlots() };
@@ -33,8 +36,11 @@ THREE.ShaderChunk.fog_fragment = THREE.ShaderChunk.fog_fragment.replace('gl_Frag
   'float skyF = 1.0 - gl_FragCoord.y / uSkyH;\n vec3 skyC = skyF < 0.45 ? mix(vec3(0.498, 0.663, 0.839), vec3(0.725, 0.812, 0.886), skyF / 0.45) : mix(vec3(0.725, 0.812, 0.886), vec3(0.914, 0.847, 0.784), clamp((skyF - 0.45) / 0.17, 0.0, 1.0));\n gl_FragColor.rgb = mix( gl_FragColor.rgb, skyC, fogFactor );');
 THREE.ShaderChunk.common = `uniform float uSkyH;
 uniform vec2 uBend;
-uniform vec2 uTurn;
 uniform vec4 uTrail;
+float trackHeight(float station) {
+  ${hillsShader}
+  return 0.0;
+}
 uniform vec4 uBendT[${BEND_SLOTS}];
 float bendF(float t, float L) { t = max(t, 0.0); return t < L ? t * t * t / (6.0 * L) : L * L / 6.0 + 0.5 * L * (t - L) + 0.5 * (t - L) * (t - L); }
 float bendG(float t, float L) { t = max(t, 0.0); return t < L ? t * t / (2.0 * L) : 0.5 * L + (t - L); }
@@ -44,22 +50,15 @@ THREE.ShaderChunk.project_vertex = THREE.ShaderChunk.project_vertex.replace('mvP
  float bendD = max(0.0, 4.0 - bendPos.z);
  vec2 bendOff = uBend * bendD * bendD;
  for (int i = 0; i < ${BEND_SLOTS}; i++) { vec4 bt = uBendT[i]; bendOff += bt.zw * 2.0 * (bendF(bendD - bt.x, bt.y) - bendF(-bt.x, bt.y) - bendD * bendG(-bt.x, bt.y)); }
- // Интеграл изменения направления за 76 м относительно касательной
- // под велосипедом. Ближняя разметка остаётся под колёсами.
- if (uTurn.y != 0.0) {
-   float origin = -uTurn.x;
-   float d = max(0.0, -bendPos.z);
-   bendOff.x += uTurn.y * (bendG(origin+d,76.) - bendG(origin,76.) - d*clamp(origin/76.,0.,1.));
- }
  if (uTrail.x > -260.0 && uTrail.x < 690.0) {
    float station = uTrail.x - bendPos.z;
-   bendOff.x += ${waveShader(WAVES[0])} - uTrail.y + bendPos.z * uTrail.z;
-   bendOff.y += ${waveShader(WAVES[1])} - uTrail.w;
+   bendOff.x += ${waveShader(BENDS)} - uTrail.y + bendPos.z * uTrail.z;
+   bendOff.y += trackHeight(station) - uTrail.w;
  }
  bendPos.xy += bendOff;
  mvPosition = viewMatrix * bendPos;`);
 // тени считаются в «прямом» мире, поэтому для карт теней изгиб выключен
-THREE.Material.prototype.onBeforeCompile = function (shader) { shader.uniforms.uSkyH = skyH; const flat = this.isMeshDepthMaterial || this.isMeshDistanceMaterial; shader.uniforms.uTurn = flat ? noTurn : turn; shader.uniforms.uTrail = flat ? noTrail : trail; shader.uniforms.uBend = flat ? noBend : cityBend; shader.uniforms.uBendT = flat ? noBendT : bendT; };
+THREE.Material.prototype.onBeforeCompile = function (shader) { shader.uniforms.uSkyH = skyH; const flat = this.isMeshDepthMaterial || this.isMeshDistanceMaterial; shader.uniforms.uTrail = flat ? noTrail : trail; shader.uniforms.uBend = flat ? noBend : cityBend; shader.uniforms.uBendT = flat ? noBendT : bendT; };
 
 // ---------- Настройки (их удобно крутить) ----------
 const START_SPEED = 18;            // м/с на старте
@@ -2141,15 +2140,16 @@ function laneArrow(kind) { // стрелка на асфальте
 }
 function sideStreet(g, s = -1, end = 61.3) { // боковая улица со стороны s (-1 слева, 1 справа)
   const taper = end < 61.3;
+  const narrowing = s === 1 ? 2.5 : 1;
   const length = end - 5.3, center = s*(end+5.3)/2;
   const geometry = new THREE.PlaneGeometry(length, J_HALF * 2 - 1.4, taper ? 3 : 1);
-  // После зебры сужаем поперечную улицу до ширины двух велополос.
+  // После зебры сводим ширину бокового проезда к велодорожке или шоссе.
   const from = 5.3 + length/3;
   if (taper) {
     const pos = geometry.attributes.position;
     for (let i=0; i<pos.count; i++) {
-      const x = pos.getX(i)+center;
-      pos.setY(i, Math.sign(pos.getY(i)) * (6.3 - 2.5*Math.max(0,(x-from)/(end-from))));
+      const x = s*(pos.getX(i)+center);
+      pos.setY(i, Math.sign(pos.getY(i)) * (6.3 - narrowing*Math.max(0,(x-from)/(end-from))));
     }
   }
   const asphalt = new THREE.Mesh(geometry, mat(0x41444a));
@@ -2157,17 +2157,19 @@ function sideStreet(g, s = -1, end = 61.3) { // боковая улица со �
   g.add(asphalt);
   for (const sz of [-1,1]) {
     if (taper) {
-      const angle = sz*Math.atan2(2.5,end-from);
-      const length = Math.hypot(2.5,end-from);
-      const stripe = box(length,.018,.13,WHITE,(end+from)/2,.022,sz*4.85);
+      const angle = s*sz*Math.atan2(narrowing,end-from);
+      const length = Math.hypot(narrowing,end-from);
+      const stripe = box(length,.018,.13,WHITE,s*(end+from)/2,.022,sz*(6.1-narrowing/2));
       stripe.rotation.y = angle;
       g.add(stripe);
-      g.add(box(from-5.6,.25,.3,0xb9b9b4,(from+5.6)/2,.05,sz*6.45));
+      g.add(box(from-5.6,.25,.3,0xb9b9b4,s*(from+5.6)/2,.05,sz*6.45));
     } else {
       g.add(box(55.4,.25,.3,0xb9b9b4,s*33.3,.05,sz*6.45),box(52,.14,2.6,0x8f9094,s*35,0,sz*7.9));
     }
   }
-  for (let x = 14; x < end-2; x += 6) g.add(box(2.6, 0.02, 0.14, WHITE, s * x, 0.02, 0));
+  const dividers = taper && s===-1 ? [-1.6,1.6] : [0];
+  for (const z of dividers) for (let x=14; x<end-2; x+=6)
+    g.add(box(2.6,.02,.14,WHITE,s*x,.02,z));
   for (let z = -4.8; z <= 4.8; z += 1.6) g.add(box(2.8, 0.02, 0.6, WHITE, s * 7.4, 0.022, z));   // зебра через боковую улицу
   g.add(box(0.4, 0.02, J_HALF - 1.2, WHITE, s * 9.6, 0.022, s * (J_HALF - 1.2) / 2 * -1));      // стоп-линия
   for (const sz of [-1, 1]) { const tl = trafficLight(); tl.position.set(s * 6.0, 0, sz * (J_HALF + 0.6)); g.add(tl); }
@@ -2201,7 +2203,7 @@ function roadKit(g, mode, o = {}) {
   g.add(segPlane(10.6, CHUNK_LEN, asphaltMat, 0, 0.012, 0));
   if (!o.parkArm) g.add(segPlane(400, CHUNK_LEN, grassChunkMat, 0, -0.05, 0));
   for (const [s, gap] of [[-1, gapL], [1, gapR]]) { // бордюр и тротуар; на перекрёстке — с разрывом под боковую улицу
-    if (gap) { curbSegment(g, s, -20, -J_HALF); curbSegment(g, s, J_HALF, 20); sideStreet(g, s, s>0 ? o.parkArm : undefined); }
+    if (gap) { curbSegment(g, s, -20, -J_HALF); curbSegment(g, s, J_HALF, 20); sideStreet(g, s, s===o.direction ? o.parkArm : undefined); }
     else curbSegment(g, s, -20, 20);
   }
   if (o.surface) g.add(roadSurface(o.surface));
@@ -2430,14 +2432,16 @@ const junctionView = createJunctionView();
 const park = createPark({canvasTexture, blob, grassChunkMat, segPlane, asphaltMat});
 function spawnPark(z, index) {
   const group = park.chunk(index);
-  if (index === -4) {
-    cityJunction(group, chunks.slice(-2).reverse(), {
+  if (group.userData.junction) {
+    const direction = group.userData.direction;
+    cityJunction(group, direction, {
       roadKit, curbSegment, segPlane, asphaltMat, grassChunkMat, laneArrow, mergeStatic, box,
     });
+    if (direction === 1) extendStreet(group, chunks.slice(-2).reverse(), direction);
   }
   group.position.z = z;
   scene.add(group); chunks.push(group);
-  if (index === -4) {
+  if (group.userData.junction) {
     for (let i = -5; i <= 5; i++) place(makeCoin(false), 1, z - i * 3.1, 1);
     return;
   }
@@ -2463,7 +2467,8 @@ function spawnChunk(z) {
   const g = new THREE.Group();
   chunkCount++;
   // Два жилых квартала без боковых выездов. Их же видно за перекрёстком.
-  if (at >= ENTRY - 80 && at < ENTRY) {
+  const returning = at >= EXIT && at < EXIT + 80;
+  if ((at >= ENTRY - 80 && at < ENTRY) || returning) {
     g.userData.mode = 'oneway';
     roadKit(g, 'oneway');
     const residential = ['dvor','kirpich','slab','novostroiki','larki'];
@@ -2475,6 +2480,8 @@ function spawnChunk(z) {
     castShadows(g); mergeStatic(g);
     g.position.z = z;
     scene.add(g); chunks.push(g);
+    if (returning && chunks.at(-3)?.userData.direction === -1)
+      extendStreet(chunks.at(-3), chunks.slice(-2), -1);
     return;
   }
   // режим дороги: односторонняя → перекрёсток → участок со встречной полосой → перекрёсток → односторонняя
@@ -2833,8 +2840,6 @@ window.addEventListener('pointerup', () => { touch = null; });
 const BEND_AHEAD = 275;
 function advanceBends(step) {
   const at = game.distance - game.parkGate;
-  const corner = parkTurn(at);
-  turn.value.set(corner?.start ?? 0, corner?.slope ?? 0);
   if (game.state === 'play') {
     game.bendLeft -= step;
     if (game.bendLeft <= 0 && game.bends.length < BEND_SLOTS) {
@@ -2853,17 +2858,19 @@ function advanceBends(step) {
     bend.value.x += b.dx; bend.value.y += b.dy; now += b.dx; return false; // переход целиком позади — он стал кривизной под колёсами
   });
   const street = 1 - THREE.MathUtils.smoothstep(at, ENTRY-195, ENTRY-18)
-    + THREE.MathUtils.smoothstep(at, 664, EXIT+52);
+    + THREE.MathUtils.smoothstep(at, EXIT, EXIT+140);
   cityBend.value.copy(bend.value).multiplyScalar(street);
-  const path = profile(at, WAVES[0]), hill = profile(at, WAVES[1]);
+  const path = profile(at, BENDS), hill = terrain(at);
   trail.value.set(at, path.offset, path.slope, hill.offset);
   game.grade = hill.slope;
+  // Заглядываем чуть за вершину, не дожидаясь, пока под гору пойдёт заднее колесо.
+  game.lookGrade = (terrain(at+16).offset-hill.offset)/16;
   game.bendNow = now * street + path.curvature * .32;
-  const progress = at - ENTRY;
+  const junction = junctionAt(at);
+  const progress = at - junction.start;
   if (progress >= 0 && progress < TURN_LENGTH) {
-    game.bendNow = .004 * Math.sin(Math.PI * progress / TURN_LENGTH);
+    game.bendNow = junction.direction * .004 * Math.sin(Math.PI * progress / TURN_LENGTH);
   }
-  if (corner && corner.start < 0) game.bendNow += corner.slope * .0037 * Math.sin(-corner.start*Math.PI/76);
   bendT.value.forEach((v, i) => { const b = game.bends[i]; if (b) v.set(b.a, b.L, b.dx*street, b.dy*street); else v.set(1e4, 1, 0, 0); });
 }
 function scrollWorld(step) { // разметка и обочины едут навстречу
@@ -2909,12 +2916,13 @@ function shedPack(x) {
 }
 function tick(dt, lastStep) {
   game.time += dt;
-  const progress = game.distance - game.parkGate - ENTRY;
+  const atGate = game.distance - game.parkGate;
+  const junction = junctionAt(atGate);
+  const progress = atGate - junction.start;
   const corner = THREE.MathUtils.smoothstep(progress, -40, 0)
     * (1 - THREE.MathUtils.smoothstep(progress, TURN_LENGTH, TURN_LENGTH + 36));
   // При быстром старте сохраняем крейсерский темп от ворот до выезда.
   // В обычном заезде к этому моменту уже достигнута максимальная скорость.
-  const atGate = game.distance - game.parkGate;
   const paced = Math.min(game.distance, game.parkGate) + Math.max(0,atGate)
     * THREE.MathUtils.smoothstep(atGate, EXIT-40, EXIT+160);
   const cruising = START_SPEED + (MAX_SPEED - START_SPEED) * Math.min(1, paced / FULL_DIFFICULTY_AT);
@@ -2929,7 +2937,7 @@ function tick(dt, lastStep) {
   const speed = game.speed * (game.slowTimer > 0 ? 0.6 : 1) * speedFactor(game.jet, game.boost > 0 ? BOOST_SPEED : 0);
   const step = speed * dt;
   game.distance += step;
-  if (progress < -24 && progress + step >= -24) bike.userData.signal?.(1);
+  if (progress < -24 && progress + step >= -24) bike.userData.signal?.(junction.direction);
   game.jetGap = Math.max(0, game.jetGap - step);
 
   // велосипедист
@@ -3154,10 +3162,11 @@ function frame() {
     // после старта камера плавно перелетает из заставки за спину
     camera.position.x = damp(camera.position.x, bike.position.x * 0.6, 6, dt);
     const down = game.crashed; // при аварии камера опускается и подъезжает ближе
-    camera.position.y = damp(camera.position.y, down ? 3.0 : 4.6 + game.y * 0.75 - game.grade * 4.8, 3.5, dt); // поднимается вместе с Даней
+    const onHill = game.grade !== 0 || game.lookGrade !== 0;
+    camera.position.y = damp(camera.position.y, down ? 3.0 : 4.6 + game.y * 0.75 - game.grade * 5.8, onHill ? 6 : 3.5, dt); // поднимается вместе с Даней
     camera.position.z = damp(camera.position.z, down ? 6.4 : 8.5, 3.5, dt);
     if (game.state === 'crash' && game.crashT < 0.45) { camera.position.x += (Math.random() - 0.5) * 0.14; camera.position.y += (Math.random() - 0.5) * 0.1; } // встряска от удара
-    camLook.set(damp(camLook.x, camera.position.x, 5, dt), damp(camLook.y, 1.4 + game.y * 0.6 + game.grade * 5, 5, dt), damp(camLook.z, -10, 5, dt));
+    camLook.set(damp(camLook.x, camera.position.x, 5, dt), damp(camLook.y, 1.4 + game.y * 0.6 + game.lookGrade * 7, onHill ? 7 : 5, dt), damp(camLook.z, -10, 5, dt));
   }
   // Под перемычкой плавно ограничиваем подъём камеры при суперпрыжке.
   const at = game.distance - game.parkGate;
@@ -3169,7 +3178,7 @@ function frame() {
   const title = game.state !== 'play' || game.chaseTimer > 0 ? ''
     : at >= ENTRY - 88 && at < ENTRY + TURN_LENGTH ? 'Парк Лазутина  ↱'
     : at >= -14 && at < 58 ? 'Парк Лазутина'
-    : at >= 661 && at < 744 ? '↰  Одинцово' : '';
+    : at >= RETURN_START - 88 && at < EXIT ? '↰  Одинцово' : '';
   if (ui.area.textContent !== title) ui.area.textContent = title;
   ui.score.textContent = `${Math.floor(game.distance)} м`;
   ui.coins.textContent = `🪙 ${game.coins}`;
@@ -3179,7 +3188,8 @@ function frame() {
     * (1 - THREE.MathUtils.smoothstep(at, -55, -20)) : 0;
   const fov = game.state !== 'play' ? 62 : Math.max(62 + lotView * 16, game.jet ? 78 : game.boost > 0 ? 74 : 62);
   if (Math.abs(camera.fov - fov) > 0.05) { camera.fov = damp(camera.fov, fov, 5, dt); camera.updateProjectionMatrix(); }
-  junctionView.project(at - ENTRY, chunks, things);
+  const junction = junctionAt(at);
+  junctionView.project(at - junction.start, chunks, things, junction.direction);
   try { renderer.render(scene, camera); }
   finally { junctionView.restore(); }
   requestAnimationFrame(frame);

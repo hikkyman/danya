@@ -7,6 +7,12 @@ export const TURN_RADIUS = 12;
 export const TURN_LEAD = (TURN_LENGTH - Math.PI * TURN_RADIUS / 2) / 2;
 export const CROSS_CENTER = TURN_RADIUS + TURN_LEAD;
 export const SHORT_TURN = 80;
+export const RETURN_START = EXIT - TURN_LENGTH;
+const entry = {start: ENTRY, direction: 1};
+const exit = {start: RETURN_START, direction: -1};
+
+// Логика, отрисовка и подсказки используют один и тот же перекрёсток.
+export const junctionAt = at => at < (ENTRY + RETURN_START) / 2 ? entry : exit;
 
 export function firstGate(shortcut, random = Math.random) {
   const approach = shortcut ? SHORT_TURN : 2000 + Math.floor(random() * 501);
@@ -23,18 +29,18 @@ export const noTraffic = p => p >= ENTRY - 100 && p < EXIT + 55;
 
 // Четверть окружности между двумя прямыми. Для камеры и объектов
 // используется одна касательная, чтобы при въезде не менялась полоса.
-export function cornerPose(s) {
+export function cornerPose(s, direction = 1) {
   if (s <= TURN_LEAD) return { x: 0, z: -s, angle: 0 };
   if (s >= TURN_LENGTH - TURN_LEAD)
-    return { x: CROSS_CENTER + s - TURN_LENGTH, z: -CROSS_CENTER, angle: Math.PI / 2 };
+    return { x: direction * (CROSS_CENTER + (s - TURN_LENGTH)), z: -CROSS_CENTER, angle: direction * Math.PI / 2 };
   const angle = (s - TURN_LEAD) / TURN_RADIUS;
-  return { x: TURN_RADIUS * (1 - Math.cos(angle)), z: -TURN_LEAD - TURN_RADIUS * Math.sin(angle), angle };
+  return { x: direction * TURN_RADIUS * (1 - Math.cos(angle)), z: -TURN_LEAD - TURN_RADIUS * Math.sin(angle), angle: direction * angle };
 }
 
 export const CITY_LANES = [-3.2, 0, 3.2];
 export const PARK_LANES = [-1.8, 1.8];
 export const MERGE = ENTRY + TURN_LENGTH - TURN_LEAD;
-export const SPLIT = EXIT - 16;
+export const SPLIT = RETURN_START - 16;
 export const onCycleway = at => at >= MERGE && at < SPLIT;
 
 function ease(t) {
@@ -50,16 +56,20 @@ export function laneX(lane, at) {
   return CITY_LANES[lane] + (PARK_LANES[Math.min(1,lane)] - CITY_LANES[lane]) * mix;
 }
 
-// Одна и та же функция профиля для камеры и шейдера.
-// Два пологих холма по 10 м и две S-образные связки за воротами.
-export const WAVES = [
-  { start: 20, length: 320, amplitude: 15 },
-  { start: 46, length: 300, amplitude: 5 },
+// Повороты и высота считаются от одометра. Для рельефа и камеры
+// используются одни и те же косинусные дуги с горизонтальными стыками.
+export const BENDS = {start: 20, length: 320, amplitude: 15, cycles: 2};
+export const HILLS = [
+  {start: 40,  length: 180, amplitude: 2.75}, // +5,5 м
+  {start: 220, length: 120, amplitude: 6},    // +12 м
+  {start: 340, length: 160, amplitude: 2.5},  // +5 м
+  {start: 500, length: 140, amplitude: 7},    // +14 м
 ];
+const level = {offset: 0, slope: 0, curvature: 0};
 export function profile(at, wave) {
-  const k = 2 * Math.PI / wave.length;
   const d = at - wave.start;
-  if (d <= 0 || d >= wave.length*2) return { offset: 0, slope: 0, curvature: 0 };
+  if (d <= 0 || d >= wave.length * (wave.cycles ?? 1)) return level;
+  const k = 2 * Math.PI / wave.length;
   return {
     offset: wave.amplitude * (1 - Math.cos(k*d)),
     slope: wave.amplitude * k * Math.sin(k*d),
@@ -67,9 +77,11 @@ export function profile(at, wave) {
   };
 }
 
-export function parkTurn(p) {
-  if (p >= 420 && p < 754) return { start: 678 - p, slope: -.91 };
-  return null;
+export function terrain(at) {
+  for (const hill of HILLS) {
+    if (at < hill.start + hill.length) return profile(at, hill);
+  }
+  return level;
 }
 
 export function parkRow(block, previous, random = Math.random) {
