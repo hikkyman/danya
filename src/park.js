@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { parking } from './parking.js';
 
 // Постройки, растения и части фигур собираются один раз. Неподвижные
 // цветные детали каждого шаблона отправляются в GPU одним мешем.
@@ -137,6 +138,13 @@ export function createPark({ canvasTexture, blob, grassChunkMat, segPlane }) {
           part(pole,0x33443c,x,.48,zz,.124,.96,.124);
           part(pole,0xfaf1c8,x,.81,zz,.13,.17,.13);
         }
+      }
+      // За последним рядом стоянки деревья огибают оба крыла здания.
+      for (let k = 0; k < 14; k++) {
+        const x = s * (26 + k * 2.45), z = 11 - (k % 4) * 4.7;
+        part(ball, 0x344f32, x, 1.7, z, 4.3, 3.6, 5.6);
+        part(pole, wood, x, 4, z, .28, 8, .28);
+        part(ball, [0x507139, 0x2a5438, 0x426836][k%3], x, 8+k%5, z, 4.6, 5.5, 4.6);
       }
       for(let i=0;i<9;i++) {
         const x=s*(17.4+(i%3)*3.6),z=-12+(i%5)*6.1;
@@ -307,6 +315,10 @@ export function createPark({ canvasTexture, blob, grassChunkMat, segPlane }) {
     const variant=(index+6)%5;
     if(index===0) {
       g.add(template('gate',gate),template('square',()=>segPlane(52,36,soil,0,-.015,0)));
+    } else if (index === -2 || index === -1) {
+      g.add(template('parking'+index, () => parking(index, {
+        batch, panel, letters, canvasTexture, segPlane, pole, ball, cone,
+      })));
     } else {
       g.add(template('grove'+variant,()=>grove(variant)));
       const kind=index===6||index===13?2:index===4||index===11?1:variant%2?3:0;

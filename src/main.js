@@ -3058,12 +3058,12 @@ function frame() {
     camLook.set(damp(camLook.x, camera.position.x, 5, dt), damp(camLook.y, 1.4 + game.y * 0.6, 5, dt), damp(camLook.z, -10, 5, dt));
   }
   // Под перемычкой плавно ограничиваем подъём камеры при суперпрыжке.
-  const gateDistance = Math.abs(parkAt(game.routeOffset + game.distance) - camera.position.z);
+  const at = parkAt(game.routeOffset + game.distance);
+  const gateDistance = Math.abs(at - camera.position.z);
   camera.position.y = Math.min(camera.position.y, 5.9 + THREE.MathUtils.smoothstep(gateDistance, 4, 24) * 3);
   if (window.__dbg.cam) { camera.position.set(...window.__dbg.cam.pos); camLook.set(...window.__dbg.cam.look); }
   skyH.value = renderer.domElement.height;
   camera.lookAt(camLook);
-  const at = parkAt(game.routeOffset + game.distance);
   const title = game.state !== 'play' || game.chaseTimer > 0 ? ''
     : at >= -158 && at < -64 ? 'Парк Лазутина  ↱'
     : at >= -14 && at < 58 ? 'Парк Лазутина'
@@ -3072,7 +3072,10 @@ function frame() {
   ui.score.textContent = `${Math.floor(game.distance)} м`;
   ui.coins.textContent = `🪙 ${game.coins}`;
   ui.power.textContent = game.state !== 'play' ? '' : [game.magnet > 0 ? `🧲 ${Math.ceil(game.magnet)}` : '', game.boost > 0 ? `🍸 ${Math.ceil(game.boost)}` : '', game.spring > 0 ? `🌀 ${Math.ceil(game.spring)}` : '', game.shield ? '➖' : '', game.jet ? '🚀 ×2' : ''].filter(Boolean).join('   ');
-  const fov = game.state !== 'play' ? 62 : game.jet ? 78 : game.boost > 0 ? 74 : 62; // под батончиком обзор шире — ощущение скорости
+  // На узком экране показываем обе стороны парковки, плавно возвращая обзор к воротам.
+  const lotView = camera.aspect < 1 ? THREE.MathUtils.smoothstep(at, -145, -96)
+    * (1 - THREE.MathUtils.smoothstep(at, -55, -20)) : 0;
+  const fov = game.state !== 'play' ? 62 : Math.max(62 + lotView * 16, game.jet ? 78 : game.boost > 0 ? 74 : 62);
   if (Math.abs(camera.fov - fov) > 0.05) { camera.fov = damp(camera.fov, fov, 5, dt); camera.updateProjectionMatrix(); }
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
