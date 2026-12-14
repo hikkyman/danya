@@ -23,6 +23,8 @@
       #overlay p { margin: 0; font-size: clamp(14px, 2vw, 18px); max-width: 620px; line-height: 1.35; }
       #overlay #help { opacity: .8; font-size: clamp(12px, 1.7vw, 15px); }
       #overlay .btn { margin-top: 10px; padding: 14px 34px; border-radius: 999px; background: #ff5d8f; font-size: 22px; font-weight: 800; text-shadow: none; }
+      #sound { position: fixed; right: 12px; bottom: max(12px, env(safe-area-inset-bottom)); width: 44px; height: 44px; background: #14223599; border: 1px solid #ffffff55; color:white; border-radius:50%; cursor:pointer; display:grid; place-items:center; touch-action:manipulation; }
+      #sound[hidden], #sound[aria-pressed="true"] .off, #sound[aria-pressed="false"] .on { display:none }
     </style>
   </head>
   <body>
@@ -39,6 +41,11 @@
         <div class="btn" id="startBtn">Поехали</div>
       </div>
     </div>
+    <button id="sound" type="button" aria-label="Выключить звук" aria-pressed="true">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M11 4 5 9H2v6h3l6 5z"/><path class="on" d="M15 8q4 4 0 8M18 4q8 8 0 16"/><path class="off" d="m16 9 6 6m0-6-6 6"/>
+      </svg>
+    </button>
     <script type="module" src="/src/main.js"></script>
   </body>
 </html>

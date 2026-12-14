@@ -1,0 +1,19 @@
+Велогонка по Одинцово — звук
+
+Полевые записи и исходные эффекты с OpenGameArt, CC0 1.0
+https://creativecommons.org/publicdomain/zero/1.0/
+
+jump1, jump2 — IgnasD, Jumping man sounds (jumppp11, jumppp22)
+https://opengameart.org/content/jumping-man-sounds
+bell, chain — AntumDeluge, Bicycle Sounds (rotating_bicycle_bell-1, bicycle_spokes-1)
+https://opengameart.org/content/bicycle-sounds
+motor, diesel, horn — GGBotNet, Car Sound Effects Pack (car_engine_loop_1, car_engine_loop_2_0, car_horn_0)
+https://opengameart.org/content/car-sound-effects-pack-low-quality
+park — Thimras, Park ambiences (park_ambience_birds)
+https://opengameart.org/content/park-ambiences
+drink — qubodup, Liquid Bottle Drink Set (swallow-04, swallow-01)
+https://opengameart.org/content/liquid-bottle-drink-set
+crash, land, break, coin, drink — Brian MacIntosh (BMacZero), Metal Impact Sounds (thud2, thud3, clink1_0, clink2, bong1)
+https://opengameart.org/content/metal-impact-sounds
+
+Обработка для игры — нарезка, кроссфейды петель, сведение, синтез дополнительных слоёв. MP3 32 кГц, моно. Air, road, spring, magnet и shield синтезированы для игры.
