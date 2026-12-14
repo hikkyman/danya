@@ -29,7 +29,7 @@ export function trafficMix({ id, position: p, userData: d }, x) {
   };
 }
 
-const files = 'jump1 jump2 coin crash drink shield spring magnet break land horn bell motor diesel chain road air park'.split(' ');
+const files = 'jump1 jump2 coin crash drink shield spring magnet break land horn bell motor diesel chain road air park ignition turbine'.split(' ');
 const pitches = [1, 1.122, 1.26, 1.498, 1.682, 1.498, 1.26, 1.122];
 
 export function createAudio(button) {
@@ -134,7 +134,8 @@ export function createAudio(button) {
       lastCoin = time;
       play('coin', .19, pitches[note]);
     },
-    bonus(kind) { play(({ bar:'drink', helmet:'shield', magnet:'magnet', spring:'spring' })[kind], .42); },
+    bonus(kind) { play(({ bar:'drink', helmet:'shield', magnet:'magnet', spring:'spring', jet:'ignition' })[kind], .42); },
+    eject() { play('crash', .40, 1.26); play('break', .33, .75); },
     hit(shielded) { play(shielded ? 'break' : 'crash', shielded ? .38 : .64, .94 + Math.random() * .12); },
     land(force) { play('land', clamp(force * .21, .07, .34), .92 + Math.random() * .16); },
     crossing(time) {
@@ -150,9 +151,11 @@ export function createAudio(button) {
       nextHorn = game.time + 3.8;
       play('horn', .29, v.userData.halfLen > 3 ? .75 : .94 + v.id % 5 * .045, clamp(x / 6, -.8, .8));
     },
-    ride(speed, air, x, vehicles) {
+    ride(speed, air, x, vehicles, jet) {
       if (!playing || !ctx || muted || document.hidden) return;
       const pace = clamp(speed / 32, .35, 1.7);
+      if (jet) bed('turbine', 'turbine', .147, .81 + pace * .21);
+      else if (loops.has('turbine')) { fade(loops.get('turbine')); loops.delete('turbine'); }
       bed('park', 'park', .107);
       bed('air', 'air', .045 + pace * .063, .68 + pace * .38);
       bed('road', 'road', air ? 0 : .064 + pace * .032, .58 + pace * .6);

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { createAudio, atCrosswalk } from './audio.js';
+import { createJet, clearForJet, speedFactor } from './jetpack.js';
 import { loadHero } from './hero.js';
 import { loadChaser, CHASER } from './runner.js';
 
@@ -305,11 +306,13 @@ function makeBike() {
 const bike = makeBike();
 castShadows(bike);
 scene.add(bike);
+const jet = createJet(scene, bike, blob(1.1, 1.15, .46, true), mergeStatic);
 // Настоящий герой: модель по фото. Когда загрузится — заменяет фигурку из кубиков.
 loadHero().then((hero) => {
   hero.group.rotation.y = Math.PI; // модель смотрит в +Z, а едем мы в -Z
   bike.clear();
   bike.add(hero.group);
+  jet.bind(hero.rider.bones[1], hero.rider.group.scale.x);
   castShadows(hero.group);
   bike.userData.animate = (step, time, m) => {
     // герой развёрнут на 180°, поэтому его ось X направлена в обратную сторону
@@ -886,10 +889,12 @@ function makeRampTruck() {
   return g;
 }
 // Бонусы
-const BONUS_KINDS = ['magnet', 'bar', 'helmet', 'spring', 'spring'];
+const BONUS_KINDS = ['magnet', 'bar', 'helmet', 'spring', 'spring', 'jet'];
 function makeBonus(kind, moving) {
   const g = new THREE.Group(), body = new THREE.Group();
-  if (kind === 'magnet') {
+  if (kind === 'jet') {
+    body.add(jet.pickup());
+  } else if (kind === 'magnet') {
     const arc = new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.1, 8, 14, Math.PI), mat(0xd62828));
     body.add(arc, box(0.2, 0.2, 0.2, 0xdddddd, -0.28, -0.1, 0), box(0.2, 0.2, 0.2, 0xdddddd, 0.28, -0.1, 0));
   } else if (kind === 'bar') {
@@ -914,7 +919,7 @@ function makeBonus(kind, moving) {
     const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.4, 0.08, 20), mat(0x3a86ff)); disc.rotation.x = Math.PI / 2;
     body.add(disc, box(0.56, 0.17, 0.16, new THREE.MeshBasicMaterial({ color: 0xffffff }), 0, 0, 0));
   }
-  const halo = new THREE.Mesh(new THREE.TorusGeometry(0.6, 0.035, 6, 24), new THREE.MeshBasicMaterial({ color: { magnet: 0xff6b6b, bar: 0xffd23f, helmet: 0x7cc4ff, spring: 0x70e000 }[kind] }));
+  const halo = new THREE.Mesh(new THREE.TorusGeometry(0.6, 0.035, 6, 24), new THREE.MeshBasicMaterial({ color: { magnet: 0xff6b6b, bar: 0xffd23f, helmet: 0x7cc4ff, spring: 0x70e000, jet: 0xff752b }[kind] }));
   g.add(body, halo);
   g.userData = { type: 'bonus', kind, moving };
   return g;
@@ -2458,6 +2463,8 @@ function difficulty() { return Math.min(1, game.distance / FULL_DIFFICULTY_AT); 
 function rowGap() { return Math.max(20, game.speed * (ROW_TIME_START - difficulty() * (ROW_TIME_START - ROW_TIME_END))); }
 function reset() {
   clearWorld();
+  jet.reset();
+  game.jet = false; game.jetGap = 0; game.jetLaneX = 0;
   Object.assign(game, { speed: START_SPEED, time: 0, distance: 0, coins: 0, lane: 1, prevLane: 1, y: 0, vy: 0, vx: 0, roll: 0, yaw: 0, pitch: 0, chaseGap: CHASE_FAR, chaseTimer: 0, slowTimer: 0, safeTimer: 0, spawnAcc: 0, duck: 0, magnet: 0, boost: 0, spring: 0, shield: false, rampSkip: null, floor: 0, oncomingAcc: 0, caughtDone: false, bendLeft: 60, bendX: 0, bendY: 0, bends: [], bendNow: 0 });
   bend.value.set(0, 0); advanceBends(0);
   bike.position.set(0, 0, 0); bike.rotation.set(0, 0, 0);
@@ -2476,6 +2483,8 @@ function reset() {
 function start() {
   audio.start();
   reset();
+  // На первом участке ранец легко заметить, игрок сам выбирает полосу.
+  place(makeBonus('jet', false), 2, -42, 1.1);
   game.state = 'play';
   ui.overlay.classList.add('hidden');
 }
@@ -2486,6 +2495,7 @@ const CRASH_SLOWMO = 0.45;       // замедление времени в пе�
 const BIKE_NOSE = 0.85;          // от центра велосипеда до переднего колеса: ближе машина подойти не может
 function crash(title, text, veh = null) {
   if (game.state !== 'play') return;
+  jet.reset();
   audio.stop(); audio.hit(false);
   game.state = 'crash'; game.crashed = true;
   game.crashT = 0; game.crashSpeed = game.speed; game.crashMsg = [title, text];
@@ -2550,6 +2560,7 @@ const CAUGHT_TIME = 3.0;
 let hearts = [];
 function caught() {
   if (game.state !== 'play') return;
+  jet.reset();
   audio.stop();
   game.state = 'caught'; game.caughtT = 0; game.caughtSpeed = game.speed * 0.6; game.heartAcc = 0;
   game.caughtSide = bike.position.x > 0 ? -1 : 1; // с какой стороны она подбегает
@@ -2624,7 +2635,10 @@ function hurt() {
 }
 function applyBonus(kind) {
   audio.bonus(kind);
-  if (kind === 'magnet') game.magnet = MAGNET_TIME;
+  if (kind === 'jet') {
+    game.jet = true; game.slowTimer = 0;
+    jet.equip();
+  } else if (kind === 'magnet') game.magnet = MAGNET_TIME;
   else if (kind === 'bar') game.boost = BOOST_TIME;
   else if (kind === 'spring') game.spring = SPRING_TIME;
   else { game.shield = true; say('я чето минус', 1.3); }
@@ -2739,7 +2753,24 @@ function menuIdle(dt) {
   scrollWorld(step);
   bike.userData.animate(step, 0, { dt, vx: 0, air: false, vy: 0, landed: false, impact: 0, tuck: 0, duck: 0 });
 }
+// При 76 м/с и 20 кадрах/с можно проскочить шлагбаум целиком.
+// Проверяем контакты с шагом меньше метра, в том числе в момент подбора.
 function update(dt) {
+  const n = Math.max(1, Math.ceil(dt * 90 - 1e-8));
+  for (let i = 0; i < n && game.state === 'play'; i++) tick(dt / n * jet.timeScale(), i === n - 1);
+  jet.update(dt, game.distance, things, game.time);
+}
+function shedPack(x) {
+  game.jet = false;
+  game.jetGap = 5;
+  game.jetLaneX = LANES.reduce((a, b) => Math.abs(b-x) < Math.abs(a-x) ? b : a);
+  game.lane = game.prevLane = LANES.indexOf(game.jetLaneX);
+  game.vx = 0;
+  game.rampSkip = null;
+  jet.detach(game.distance);
+  audio.eject();
+}
+function tick(dt, lastStep) {
   game.time += dt;
   game.speed = START_SPEED + (MAX_SPEED - START_SPEED) * difficulty();
   game.slowTimer = Math.max(0, game.slowTimer - dt);
@@ -2748,9 +2779,10 @@ function update(dt) {
   game.magnet = Math.max(0, game.magnet - dt);
   game.boost = Math.max(0, game.boost - dt);
   game.spring = Math.max(0, game.spring - dt);
-  const speed = game.speed * (game.slowTimer > 0 ? 0.6 : 1) * (game.boost > 0 ? BOOST_SPEED : 1);
+  const speed = game.speed * (game.slowTimer > 0 ? 0.6 : 1) * speedFactor(game.jet, game.boost > 0 ? BOOST_SPEED : 0);
   const step = speed * dt;
   game.distance += step;
+  game.jetGap = Math.max(0, game.jetGap - step);
 
   // велосипедист
   const targetX = LANES[game.lane];
@@ -2796,11 +2828,16 @@ function update(dt) {
   // движение и столкновения
   const px = bike.position.x;
   const vehicles = things.filter((t) => t.userData.type === 'vehicle');
+  let detached = false;
+  const absorb = () => {
+    if (game.jet && game.state === 'play' && !detached) { shedPack(px); detached = true; }
+    return detached;
+  };
   const keep = [];
   for (const t of things) {
     const d = t.userData;
     moveThing(t, step, dt);
-    let alive = t.position.z < 14 && !d.gone;
+    let alive = t.position.z < 14 && !d.gone && !clearForJet(t, game.jetLaneX, game.jetGap);
 
     if (alive && d.type !== 'vehicle' && d.type !== 'ped' && d.type !== 'none' && !d.moving) {
       // машина наехала на неподвижный предмет — убираем его, чтобы не было нечестных ловушек
@@ -2825,16 +2862,16 @@ function update(dt) {
       t.children[0].rotation.y += dt * 2.5;
       t.children[1].rotation.y -= dt * 1.5;
       t.position.y = 1.1 + Math.sin(game.time * 4) * 0.12;
-      if (Math.abs(t.position.z) < 1.1 && Math.abs(t.position.x - px) < 1.2 && game.y < 2.2) { applyBonus(d.kind); alive = false; }
+      if (!detached && Math.abs(t.position.z) < 1.1 && Math.abs(t.position.x - px) < 1.2 && game.y < 2.2) { applyBonus(d.kind); alive = false; }
     } else if (alive && d.type === 'barrier') {
-      if (Math.abs(t.position.z) < 0.9 && Math.abs(t.position.x - px) < 1.4 && game.y < 0.6) { alive = false; if (game.boost <= 0) hurt(); }
+      if (Math.abs(t.position.z) < 0.9 && Math.abs(t.position.x - px) < 1.4 && game.y < 0.6) { alive = false; if (!absorb() && game.boost <= 0) hurt(); }
     } else if (alive && d.type === 'gate') {
       // шлагбаум: проходим только пригнувшись
-      if (Math.abs(t.position.z) < 0.7 && Math.abs(t.position.x - px) < 1.4 && game.duck <= 0 && game.y < 2.0) { alive = false; if (game.boost <= 0) hurt(); }
+      if (Math.abs(t.position.z) < 0.7 && Math.abs(t.position.x - px) < 1.4 && game.duck <= 0 && game.y < 2.0) { alive = false; if (!absorb() && game.boost <= 0) hurt(); }
     } else if (alive && d.type === 'ped') {
       if (Math.abs(t.position.z) < 0.8 && Math.abs(t.position.x - px) < 0.75 && game.y < 1.5) { // задел пешехода — он отскакивает
         d.type = 'none'; d.walking = false; stepPerson(t, 0, 0); t.position.x += (t.position.x >= px ? 1 : -1) * 1.4;
-        if (game.boost <= 0) hurt();
+        if (!absorb() && game.boost <= 0) hurt();
       }
     } else if (alive && d.type === 'vehicle' && game.state === 'play') {
       const hitZ = Math.abs(t.position.z) < d.halfLen + 0.7;
@@ -2846,6 +2883,8 @@ function update(dt) {
         const onRamp = d.ramp && !changing && t.position.z < -(d.halfLen - 3.2) && game.y < 0.5 && game.floor === 0;
         if (onRamp) {
           game.vy = RAMP_V; game.y = Math.max(game.y, 0.05); game.duck = 0; game.rampSkip = t; // трамплин!
+        } else if (absorb()) {
+          alive = false;
         } else if (game.boost > 0) {
           fling(t);
         } else if (changing && t.position.z > -d.halfLen) {
@@ -2860,9 +2899,14 @@ function update(dt) {
     }
     if (alive) keep.push(t); else { scene.remove(t); dropMerged(t); }
   }
-  things = keep;
+  // Объект мог уже попасть в keep раньше машины, вызвавшей удар.
+  things = detached ? keep.filter(t => {
+    if (!clearForJet(t, game.jetLaneX, game.jetGap)) return true;
+    scene.remove(t); dropMerged(t);
+    return false;
+  }) : keep;
 
-  audio.ride(speed, air, px, vehicles);
+  if (lastStep) audio.ride(speed, air, px, vehicles, game.jet);
   if (game.rampSkip && !things.includes(game.rampSkip)) game.rampSkip = null;
   // пузырь-щит и подсказка о бонусах
   bubble.visible = game.shield || game.boost > 0;
@@ -2954,8 +2998,8 @@ function frame() {
   camera.lookAt(camLook);
   ui.score.textContent = `${Math.floor(game.distance)} м`;
   ui.coins.textContent = `🪙 ${game.coins}`;
-  ui.power.textContent = game.state !== 'play' ? '' : [game.magnet > 0 ? `🧲 ${Math.ceil(game.magnet)}` : '', game.boost > 0 ? `🍸 ${Math.ceil(game.boost)}` : '', game.spring > 0 ? `🌀 ${Math.ceil(game.spring)}` : '', game.shield ? '➖' : ''].filter(Boolean).join('   ');
-  const fov = game.state === 'play' && game.boost > 0 ? 74 : 62; // под батончиком обзор шире — ощущение скорости
+  ui.power.textContent = game.state !== 'play' ? '' : [game.magnet > 0 ? `🧲 ${Math.ceil(game.magnet)}` : '', game.boost > 0 ? `🍸 ${Math.ceil(game.boost)}` : '', game.spring > 0 ? `🌀 ${Math.ceil(game.spring)}` : '', game.shield ? '➖' : '', game.jet ? '🚀 ×2' : ''].filter(Boolean).join('   ');
+  const fov = game.state !== 'play' ? 62 : game.jet ? 78 : game.boost > 0 ? 74 : 62; // под батончиком обзор шире — ощущение скорости
   if (Math.abs(camera.fov - fov) > 0.05) { camera.fov = damp(camera.fov, fov, 5, dt); camera.updateProjectionMatrix(); }
   renderer.render(scene, camera);
   requestAnimationFrame(frame);

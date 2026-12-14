@@ -17,3 +17,4 @@ crash, land, break, coin, drink — Brian MacIntosh (BMacZero), Metal Impact Sou
 https://opengameart.org/content/metal-impact-sounds
 
 Обработка для игры — нарезка, кроссфейды петель, сведение, синтез дополнительных слоёв. MP3 32 кГц, моно. Air, road, spring, magnet и shield синтезированы для игры.
+Ignition и turbine — синтез для реактивного ранца.
