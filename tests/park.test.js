@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { firstGate, nextGate, parkRow, inPark, noTraffic, junctionAt, RETURN_START, meetsWalker, ENTRY, EXIT, SHORT_TURN, cornerPose, TURN_RADIUS, TURN_LENGTH, TURN_LEAD, CROSS_CENTER,
-  MERGE, SPLIT, laneX, onCycleway, CITY_LANES, PARK_LANES, profile, terrain, BENDS, HILLS } from '../src/park-route.js';
+  MERGE, SPLIT, laneX, onCycleway, CITY_LANES, PARK_LANES, terrain, bendsAt, HILLS, DESCENTS, DROP_LENGTH, EASING_LENGTH, originalStation, speedAtTurn } from '../src/park-route.js';
 import { clearForJet } from '../src/jetpack.js';
 
 test('turn starts at a new 2000–2500 m mark, never at the former 640 m gate', () => {
@@ -77,13 +77,13 @@ test('three city lanes merge into two signed cycle lanes and split back smoothly
   }
 });
 
-test('gentle and steep climbs alternate with smooth crests and a flat exit', () => {
+test('the original gentle and moderate hills keep their gradients and heights', () => {
   assert.equal(HILLS.length,4);
   for(const [i,hill] of HILLS.entries()) {
     const {start,length,amplitude}=hill;
-    if(i>0) assert.equal(start,HILLS[i-1].start+HILLS[i-1].length);
+    assert.equal(originalStation(start),[40,220,340,500][i]);
     const top = start + length/2;
-    assert.equal(terrain(top).offset,amplitude*2);
+    assert.ok(Math.abs(terrain(top).offset - terrain(start).offset - amplitude*2) < 1e-8);
     for(const point of [start,top,start+length]) {
       assert.ok(Math.abs(terrain(point).slope)<1e-9);
       assert.ok(Math.abs(terrain(point+.001).offset-terrain(point-.001).offset)<1e-7);
@@ -94,14 +94,56 @@ test('gentle and steep climbs alternate with smooth crests and a flat exit', () 
     if (i%2===0) assert.ok(ascent>.08 && ascent<.11);
     else assert.ok(ascent>.30 && ascent<.33);
   }
+});
+
+test('45° and 50° descents have smooth joins, 36 m at full pitch and no distance gain', () => {
+  assert.deepEqual(DESCENTS.map(d=>d.degrees),[45,50]);
+  assert.equal(DROP_LENGTH-2*EASING_LENGTH,36);
+  for(const {start, degrees, run, height} of DESCENTS) {
+    const begin=terrain(start), end=terrain(start+DROP_LENGTH);
+    assert.equal(Math.abs(begin.slope),0);
+    assert.equal(end.slope,0);
+    assert.ok(Math.abs(begin.offset-end.offset-height) < 1e-8);
+    assert.ok(Math.abs(DROP_LENGTH-end.shortening+begin.shortening-run) < 1e-8);
+    assert.equal(originalStation(start),originalStation(start+DROP_LENGTH));
+    for (let step=0; step<DROP_LENGTH; step+=.5) {
+      const a=terrain(start+step), b=terrain(start+step+.5);
+      const dx=.5-(b.shortening-a.shortening), dy=b.offset-a.offset;
+      const pitch=-Math.atan2(dy,dx)*180/Math.PI;
+      assert.ok(Math.abs(Math.hypot(dx,dy)-.5)<.000004);
+      assert.ok(pitch>=0 && pitch<degrees+1e-8);
+      if(step>=EASING_LENGTH && step<DROP_LENGTH-EASING_LENGTH)
+        assert.ok(Math.abs(pitch-degrees)<1e-8);
+      assert.ok(Math.abs(b.pitch-a.pitch)<.011);
+      assert.equal(bendsAt(start+step).offset,0);
+    }
+  }
+});
+
+test('camera and road agree on the slope and finish level before the exit', () => {
   for(let p=0;p<RETURN_START;p++){
-    const slope=(terrain(p+.001).offset-terrain(p-.001).offset)/.002;
-    assert.ok(Math.abs(slope-terrain(p).slope)<.00001);
-    assert.ok(Math.abs(profile(p,BENDS).curvature)<1/170);
+    const h=.0001, a=terrain(p-h), b=terrain(p+h);
+    const grade=(b.offset-a.offset)/(2*h-b.shortening+a.shortening);
+    assert.ok(Math.abs(grade-terrain(p).slope)<.00001);
+    assert.ok(Math.abs(bendsAt(p).curvature)<1/170);
   }
   for(let p=RETURN_START-80; p<=EXIT+30; p++) {
-    assert.equal(terrain(p).offset,0);
-    assert.equal(profile(p,BENDS).offset,0);
+    assert.equal(terrain(p).slope,0);
+    assert.equal(bendsAt(p).offset,0);
+  }
+});
+
+test('turns ease from 38 to 32 m/s and restore cruising speed without slowing the initial pace', () => {
+  for (const cruise of [18,19,24,38]) {
+    assert.equal(speedAtTurn(cruise,18,-40), cruise);
+    assert.equal(speedAtTurn(cruise,18,TURN_LENGTH+36), cruise);
+    let previous=cruise;
+    for(let p=-40;p<TURN_LENGTH+36;p++) {
+      const speed=speedAtTurn(cruise,18,p);
+      assert.ok(speed>=18 && speed<=cruise && Math.abs(speed-previous)<.251);
+      if(p>=0 && p<=TURN_LENGTH && cruise===38) assert.equal(speed,32);
+      previous=speed;
+    }
   }
 });
 

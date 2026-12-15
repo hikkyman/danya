@@ -1,6 +1,19 @@
 // Все локальные координаты парка отсчитываются от фасада. Шаг блоков
 // 40 м. Начало поворота, а не ворота, привязано к показаниям одометра.
-export const ENTRY = -180, EXIT = 780;
+// На каждом новом спуске две сопряжённые дуги и участок постоянного наклона.
+// Все размеры вдоль траектории, включая показания одометра, в метрах.
+export const DROP_LENGTH = 120, EASING_LENGTH = 42;
+export const DESCENTS = [
+  {start: 340, degrees: 45},
+  {start: 780, degrees: 50},
+].map(({start, degrees}) => {
+  const angle = degrees * Math.PI / 180, radius = EASING_LENGTH / angle;
+  const straight = DROP_LENGTH - 2 * EASING_LENGTH;
+  const height = 2 * radius * (1 - Math.cos(angle)) + straight * Math.sin(angle);
+  const run = 2 * radius * Math.sin(angle) + straight * Math.cos(angle);
+  return {start, degrees, angle, radius, height, run};
+});
+export const ENTRY = -180, EXIT = 780 + DESCENTS.length * DROP_LENGTH;
 export const TURN_LENGTH = 40;
 // Четверть круга вписана в перекрёсток, до и после неё короткие прямые.
 export const TURN_RADIUS = 12;
@@ -62,8 +75,8 @@ export const BENDS = {start: 20, length: 320, amplitude: 15, cycles: 2};
 export const HILLS = [
   {start: 40,  length: 180, amplitude: 2.75}, // +5,5 м
   {start: 220, length: 120, amplitude: 6},    // +12 м
-  {start: 340, length: 160, amplitude: 2.5},  // +5 м
-  {start: 500, length: 140, amplitude: 7},    // +14 м
+  {start: 340 + DROP_LENGTH, length: 160, amplitude: 2.5},  // +5 м
+  {start: 500 + DROP_LENGTH, length: 140, amplitude: 7},    // +14 м
 ];
 const level = {offset: 0, slope: 0, curvature: 0};
 export function profile(at, wave) {
@@ -77,11 +90,53 @@ export function profile(at, wave) {
   };
 }
 
+// Вставленные прямые спуски не сдвигают монеты, пешеходов и виражи
+// относительно старых холмов. Возвращаем исходную дистанцию вне вставок.
+export function originalStation(at) {
+  let station = at;
+  for (const drop of DESCENTS) station -= Math.max(0,Math.min(DROP_LENGTH,at-drop.start));
+  return station;
+}
+
+export const descentAt = at => DESCENTS.find(d => at >= d.start && at < d.start+DROP_LENGTH);
+export function bendsAt(at) {
+  return descentAt(at) ? level : profile(originalStation(at), BENDS);
+}
+
 export function terrain(at) {
-  for (const hill of HILLS) {
-    if (at < hill.start + hill.length) return profile(at, hill);
+  let offset = 0, shortening = 0;
+  for (const {start, angle, radius, height, run} of DESCENTS) {
+    const d = at - start;
+    if (d < 0) break;
+    if (d >= DROP_LENGTH) {
+      offset -= height;
+      shortening += DROP_LENGTH - run;
+      continue;
+    }
+    // Нижняя дуга симметрична верхней. В средней части угол удерживается
+    // точно, а не только в одной точке на вершине синусоиды.
+    const lower = d > DROP_LENGTH - EASING_LENGTH;
+    const along = lower ? DROP_LENGTH-d : d;
+    const pitch = -Math.min(angle, along/radius);
+    const straight = Math.max(0,along-EASING_LENGTH);
+    const x = -radius*Math.sin(pitch) + straight*Math.cos(pitch);
+    const y = radius*(1-Math.cos(pitch)) - straight*Math.sin(pitch);
+    return {
+      offset: offset - (lower ? height-y : y),
+      shortening: shortening + d - (lower ? run-x : x),
+      slope: Math.tan(pitch), pitch,
+    };
   }
-  return level;
+  const hill = HILLS.find(h => at >= h.start && at < h.start+h.length);
+  const local = hill ? profile(at,hill) : level;
+  return {offset: offset+local.offset, shortening, slope: local.slope, pitch: 0};
+}
+
+// Проезжаем вираж с небольшой плавной потерей скорости. Чем ниже
+// исходный темп, тем меньше приходится сбрасывать. Множители идут после.
+export function speedAtTurn(cruising, initial, progress) {
+  const weight = ease((progress+40)/40) * ease((TURN_LENGTH+36-progress)/36);
+  return cruising - .30 * (cruising-initial) * weight;
 }
 
 export function parkRow(block, previous, random = Math.random) {

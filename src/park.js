@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { junctionSign } from './junction.js';
-import { PARK_LANES, ENTRY, RETURN_START, TURN_LENGTH } from './park-route.js';
+import { PARK_LANES, ENTRY, RETURN_START, TURN_LENGTH, descentAt, originalStation } from './park-route.js';
 import { parking } from './parking.js';
 
 // Постройки, растения и части фигур собираются один раз. Неподвижные
@@ -311,6 +311,37 @@ export function createPark({ canvasTexture, blob, grassChunkMat, segPlane, aspha
     }));
     return g;
   }
+  function slopeSign(degrees) {
+    const g=new THREE.Group(), b=batch(), x=5.22;
+    b.part(pole,0x455054,x,.86,0,.085,1.72,.085);
+    b.box(0x263538,x,2.37,0,2.1,1.4,.13);
+    g.add(b.finish(),panel(2.04,1.34,x,2.37,.073,(c,w,h)=>{
+      c.fillStyle='#ffc542';c.fillRect(0,0,w,h);
+      c.strokeStyle='#263538';c.lineWidth=10;c.strokeRect(12,12,w-24,h-24);
+      c.lineWidth=20;c.lineJoin='round';c.lineCap='round';
+      c.beginPath();c.moveTo(54,86);c.lineTo(173,211);c.lineTo(173,134);
+      c.moveTo(173,211);c.lineTo(96,211);c.stroke();
+      letters(c,degrees+'°',w*.688,h*.53,158,'#132624',w*.48);
+    },512,336));
+    g.position.z=18;
+    return g;
+  }
+
+  function downhillRails() {
+    const b=batch();
+    for(const side of [-1,1]) {
+      const x=side*4.52;
+      for(let z=-18;z<20;z+=4) {
+        b.box(0x674029,x,.54,z,.15,1.18,.17);
+        b.box(0xffe5a2,x,1.1,z,.167,.075,.19);
+      }
+      // Короткие секции повторяют переходные дуги даже у основания склона.
+      for(let z=-19;z<20;z+=2) for(const y of [.48,.96])
+        b.box(0xad693a,x-side*.098,y,z,.126,.14,2.02);
+    }
+    return b.finish();
+  }
+
   function chunk(index) {
     const g=new THREE.Group();
     g.name='Парк Лазутина / '+index;
@@ -347,6 +378,8 @@ export function createPark({ canvasTexture, blob, grassChunkMat, segPlane, aspha
       }
       return group;
     }));
+    const drop=descentAt(start);
+    const block=originalStation(index*TURN_LENGTH)/TURN_LENGTH;
     const variant=(index+6)%5;
     if(index===0) {
       g.add(template('gate',gate),template('square',()=>segPlane(52,36,soil,0,-.015,0)));
@@ -359,12 +392,17 @@ export function createPark({ canvasTexture, blob, grassChunkMat, segPlane, aspha
       // Ближние посадки остаются на том же расстоянии от оси дороги.
       const corner = index===-3 || exit;
       g.add(template((corner?'edge':'grove')+variant,()=>grove(variant,corner)));
-      const kind=index===6||index===13?2:index===4||index===11?1:variant%2?3:0;
-      g.add(template('furn'+kind,()=>furniture(kind)));
+      if (drop) {
+        g.add(template('rails',downhillRails));
+        if (start===drop.start) g.add(template('slope'+drop.degrees,()=>slopeSign(drop.degrees)));
+      } else {
+        const kind=block===6||block===13?2:block===4||block===11?1:variant%2?3:0;
+        g.add(template('furn'+kind,()=>furniture(kind)));
+      }
     }
-    if(index===9) g.add(template('spring',springSign),template('trail',()=>segPlane(26,2.9,soil,-18.25,-.015,2.8)));
+    if(!drop && block===9) g.add(template('spring',springSign),template('trail',()=>segPlane(26,2.9,soil,-18.25,-.015,2.8)));
     // На резком вираже шейдер сдвигает геометрию за исходный габарит.
-    if(index===0 || index===9) g.traverse(m=>{ if(m.isMesh) m.frustumCulled=false; });
+    if(index>=0 && !exit) g.traverse(m=>{ if(m.isMesh) m.frustumCulled=false; });
     return g;
   }
   const tire = new THREE.TorusGeometry(.145,.031,5,14);
