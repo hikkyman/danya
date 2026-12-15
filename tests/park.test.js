@@ -1,27 +1,70 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { firstGate, nextGate, parkRow, inPark, noTraffic, junctionAt, RETURN_START, meetsWalker, ENTRY, EXIT, SHORT_TURN, cornerPose, TURN_RADIUS, TURN_LENGTH, TURN_LEAD, CROSS_CENTER,
+import { firstGate, nextGate, parkRow, inPark, noTraffic, junctionAt, RETURN_START, meetsWalker, ENTRY, EXIT, makeRoute, LOOP_START, ROUTE_RESET, DRAW_AHEAD, cornerPose, TURN_RADIUS, TURN_LENGTH, TURN_LEAD, CROSS_CENTER,
   MERGE, SPLIT, laneX, onCycleway, CITY_LANES, PARK_LANES, terrain, bendsAt, HILLS, DESCENTS, DROP_LENGTH, EASING_LENGTH, originalStation, speedAtTurn } from '../src/park-route.js';
 import { clearForJet } from '../src/jetpack.js';
 
 test('turn starts at a new 2000–2500 m mark, never at the former 640 m gate', () => {
   for (let i = 0; i <= 500; i++) {
     const rand = () => (i + .5) / 501;
-    let gate = firstGate(false, rand);
+    let gate = firstGate(rand);
     assert.equal(gate + ENTRY, 2000 + i);
     assert.ok(!inPark(640 - gate));
     for (let lap = 0; lap < 4; lap++) {
-      const next = nextGate(gate, rand);
+      const route = makeRoute(rand);
+      const next = nextGate(gate, route, rand);
       assert.ok(next - gate >= 2000 && next - gate <= 2500);
-      assert.equal((next-gate)%40, 0);
+      assert.equal((next-gate-route.extra)%40, 0);
       gate = next;
     }
   }
-  assert.equal(firstGate(true) + ENTRY, SHORT_TURN);
   assert.ok(!inPark(ENTRY-1) && !inPark(EXIT));
   assert.deepEqual(junctionAt(ENTRY), {start:ENTRY,direction:1});
   assert.deepEqual(junctionAt(EXIT), {start:RETURN_START,direction:-1});
   for (let p = ENTRY; p < EXIT; p++) assert.ok(inPark(p) && noTraffic(p));
+});
+
+test('each of 501 lengths is measured from the gate up to the left turn', () => {
+  for(let i=0;i<=500;i++) {
+    const route=makeRoute(()=> (i+.5)/501);
+    assert.equal(route.length,1000+i);
+    assert.equal(route.station(0),0);
+    assert.equal(route.station(route.length),RETURN_START);
+    assert.equal(route.station(route.exit),EXIT);
+    assert.ok(inPark(route.station(route.exit-.01)));
+    assert.ok(!inPark(route.station(route.exit)));
+    assert.equal(junctionAt(route.station(route.length)).direction,-1);
+    assert.ok(onCycleway(route.station(route.length-17)));
+    assert.ok(!onCycleway(route.station(route.length-16)));
+    let edge=LOOP_START;
+    for(const [start,section] of route.sections) {
+      assert.equal(start,edge);
+      assert.ok(section.span>=20 && section.span<=59);
+      assert.equal(route.station(start+section.span/2), LOOP_START);
+      edge+=section.span;
+    }
+    assert.equal(edge,LOOP_START+route.extra);
+    for (const at of [LOOP_START,edge]) {
+      assert.ok(Math.abs(route.terrainAt(at).slope)<1e-8);
+      assert.ok(Math.abs(route.bendAt(at).slope)<1e-8);
+      assert.ok(Math.abs(route.terrainAt(at+.001).offset-route.terrainAt(at-.001).offset)<1e-7);
+    }
+    assert.equal(route.terrainAt(400).pitch,-Math.PI/4);
+    assert.equal(route.terrainAt(840+route.extra).pitch,-50*Math.PI/180);
+  }
+});
+
+test('after every park length the next entry aligns with the road beyond the loaded city', () => {
+  const gate=2435;
+  for(let i=0;i<=500;i++) {
+    const route=makeRoute(()=> (i+.5)/501);
+    for(const chance of [0,.5,1-Number.EPSILON]) {
+      const next=nextGate(gate,route,()=>chance);
+      assert.ok(next-gate>=2000 && next-gate<=2500);
+      assert.equal((next-gate-route.extra)%TURN_LENGTH,0);
+      assert.ok(next+ENTRY-100 >= gate+route.exit+ROUTE_RESET+DRAW_AHEAD);
+    }
+  }
 });
 
 test('automatic right turn is tangent to both streets and fits the intersection', () => {

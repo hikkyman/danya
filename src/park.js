@@ -342,7 +342,7 @@ export function createPark({ canvasTexture, blob, grassChunkMat, segPlane, aspha
     return b.finish();
   }
 
-  function chunk(index) {
+  function chunk(index, extra = false) {
     const g=new THREE.Group();
     g.name='Парк Лазутина / '+index;
     g.userData.mode='park';
@@ -378,8 +378,8 @@ export function createPark({ canvasTexture, blob, grassChunkMat, segPlane, aspha
       }
       return group;
     }));
-    const drop=descentAt(start);
-    const block=originalStation(index*TURN_LENGTH)/TURN_LENGTH;
+    const drop=!extra && descentAt(start);
+    const block=extra ? index : originalStation(index*TURN_LENGTH)/TURN_LENGTH;
     const variant=(index+6)%5;
     if(index===0) {
       g.add(template('gate',gate),template('square',()=>segPlane(52,36,soil,0,-.015,0)));
@@ -400,7 +400,7 @@ export function createPark({ canvasTexture, blob, grassChunkMat, segPlane, aspha
         g.add(template('furn'+kind,()=>furniture(kind)));
       }
     }
-    if(!drop && block===9) g.add(template('spring',springSign),template('trail',()=>segPlane(26,2.9,soil,-18.25,-.015,2.8)));
+    if(!extra && !drop && block===9) g.add(template('spring',springSign),template('trail',()=>segPlane(26,2.9,soil,-18.25,-.015,2.8)));
     // На резком вираже шейдер сдвигает геометрию за исходный габарит.
     if(index>=0 && !exit) g.traverse(m=>{ if(m.isMesh) m.frustumCulled=false; });
     return g;

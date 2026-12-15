@@ -19,7 +19,6 @@ export const TURN_LENGTH = 40;
 export const TURN_RADIUS = 12;
 export const TURN_LEAD = (TURN_LENGTH - Math.PI * TURN_RADIUS / 2) / 2;
 export const CROSS_CENTER = TURN_RADIUS + TURN_LEAD;
-export const SHORT_TURN = 80;
 export const RETURN_START = EXIT - TURN_LENGTH;
 const entry = {start: ENTRY, direction: 1};
 const exit = {start: RETURN_START, direction: -1};
@@ -27,14 +26,56 @@ const exit = {start: RETURN_START, direction: -1};
 // Логика, отрисовка и подсказки используют один и тот же перекрёсток.
 export const junctionAt = at => at < (ENTRY + RETURN_START) / 2 ? entry : exit;
 
-export function firstGate(shortcut, random = Math.random) {
-  const approach = shortcut ? SHORT_TURN : 2000 + Math.floor(random() * 501);
-  return approach - ENTRY;
+export function firstGate(random = Math.random) {
+  return 2000 + Math.floor(random() * 501) - ENTRY;
 }
 
-// На следующем круге линия уже разбита на блоки. Сохраняем её сетку.
-export function nextGate(previous, random = Math.random) {
-  return previous + 2000 + TURN_LENGTH * Math.floor(random() * 13);
+// От ворот до начала левого поворота. Добавляем петлю на ровном стыке
+// после первого спуска, без масштабирования самих спусков и развязок.
+export const MIN_RIDE = 1000, MAX_RIDE = 1500;
+export const LOOP_START = DESCENTS[0].start + DROP_LENGTH;
+export function makeRoute(random = Math.random) {
+  const length = MIN_RIDE + Math.floor(random() * (MAX_RIDE - MIN_RIDE + 1));
+  const extra = length - RETURN_START;
+  const count = Math.max(1, Math.round(extra / TURN_LENGTH));
+  const sections = new Map();
+  for (let i=0; i<count; i++) {
+    const start = LOOP_START + Math.round(extra*i/count);
+    const end = LOOP_START + Math.round(extra*(i+1)/count);
+    sections.set(start, {index:i, span:end-start});
+  }
+  const cycles = Math.max(1, Math.round(extra/270));
+  const period = extra/cycles;
+  // Ограничиваем кривизну, чтобы на самых коротких петлях не было
+  // резкого руля. Высота и направление в обоих стыках совпадают.
+  const bend = {start:LOOP_START, cycles, length:period,
+    amplitude:-Math.min(14,period*period/8200)};
+  const hill = {...bend, amplitude:Math.min(3,period*period/23000)};
+  const base = terrain(LOOP_START);
+  const inLoop = at => at >= LOOP_START && at < LOOP_START+extra;
+  // Участки за петлёй сохраняют свои координаты на исходной карте.
+  const station = at => at - Math.min(extra, Math.max(0,at-LOOP_START));
+  return {
+    length, extra, exit:length+TURN_LENGTH, sections, station,
+    terrainAt(at) {
+      if (!inLoop(at)) return terrain(station(at));
+      const local = profile(at,hill);
+      return {...base, offset:base.offset+local.offset, slope:local.slope};
+    },
+    bendAt(at) {
+      return inLoop(at) ? profile(at,bend) : bendsAt(station(at));
+    },
+  };
+}
+
+// После петли сетка кварталов смещена на extra метров. К моменту выбора
+// следующих ворот оставляем запас под отрисовку и свободный въезд.
+export const ROUTE_RESET = 200, DRAW_AHEAD = 300;
+export function nextGate(previous, route, random = Math.random) {
+  const earliest = route.exit + ROUTE_RESET + DRAW_AHEAD - ENTRY + 100;
+  const start = Math.max(2000 + route.extra % TURN_LENGTH, earliest);
+  const count = 1 + Math.floor((2500-start)/TURN_LENGTH);
+  return previous + start + TURN_LENGTH * Math.floor(random()*count);
 }
 
 export const inPark = p => p >= ENTRY && p < EXIT;

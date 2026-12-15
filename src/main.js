@@ -1,6 +1,6 @@
 import { createPark } from './park.js';
 import { createJunctionView, cityJunction, extendStreet } from './junction.js';
-import { firstGate, nextGate, parkRow, inPark, noTraffic, junctionAt, RETURN_START, meetsWalker, ENTRY, EXIT, TURN_LENGTH, TURN_LEAD, CITY_LANES as LANES, PARK_LANES, onCycleway, MERGE, laneX, terrain, bendsAt, originalStation, descentAt, speedAtTurn } from './park-route.js';
+import { firstGate, nextGate, parkRow, inPark, noTraffic, junctionAt, RETURN_START, meetsWalker, ENTRY, EXIT, TURN_LENGTH, TURN_LEAD, CITY_LANES as LANES, PARK_LANES, onCycleway, MERGE, laneX, makeRoute, DRAW_AHEAD, ROUTE_RESET, originalStation, descentAt, speedAtTurn } from './park-route.js';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -23,13 +23,24 @@ const trail = { value: new THREE.Vector4() }, noTrail = { value: new THREE.Vecto
 const cityBend = { value: new THREE.Vector2() };
 // Общий профиль для всех вершин. Шаг 0,5 м и ручная интерполяция
 // не требуют поддержки фильтрации текстур с плавающей точкой.
-const trackSamples = new Float32Array(2048*4);
-for (let i=0; i<2048; i++) {
-  const at=i/2, hill=terrain(at);
-  trackSamples.set([bendsAt(at).offset, hill.offset, hill.shortening, hill.pitch],i*4);
+const trackSamples = new Float32Array(2048*2*4);
+const trackShape = {value: new THREE.DataTexture(trackSamples, 2048, 2, THREE.RGBAFormat, THREE.FloatType)};
+function planPark(gate) {
+  game.parkGate = gate;
+  const route = game.parkRoute = makeRoute();
+  game.parkLabel = 'Парк Лазутина · ' + route.length.toLocaleString('ru-RU') + ' м';
+  for (let i=0; i<trackSamples.length/4; i++) {
+    const at=i/2, hill=route.terrainAt(at);
+    trackSamples.set([route.bendAt(at).offset, hill.offset, hill.shortening, hill.pitch],i*4);
+  }
+  trackShape.value.needsUpdate = true;
 }
-const trackShape = {value: new THREE.DataTexture(trackSamples, 2048, 1, THREE.RGBAFormat, THREE.FloatType)};
-trackShape.value.needsUpdate = true;
+
+// Координата на исходной карте. Метры добавочной аллеи учитываются
+// одометром, но не сдвигают точку выхода относительно его разметки.
+function parkAt(z=0) {
+  return game.parkRoute.station(game.distance - game.parkGate - z);
+}
 const trackShortening = {value: 0};
 const skyH = { value: 1000 }; // высота кадра в пикселях — чтобы дымка знала, какое небо за каждой точкой
 const bend = { value: new THREE.Vector2(0, 0) }, noBend = { value: new THREE.Vector2(0, 0) };
@@ -44,9 +55,9 @@ uniform vec4 uTrail;
 uniform highp sampler2D uTrackShape;
 uniform float uTrackShortening;
 vec4 trackAt(float station) {
-  float f=clamp(station*2.0,0.,2046.);
+  float f=clamp(station*2.0,0.,4094.);
   int i=int(f);
-  return mix(texelFetch(uTrackShape,ivec2(i,0),0), texelFetch(uTrackShape,ivec2(i+1,0),0), fract(f));
+  return mix(texelFetch(uTrackShape,ivec2(i%2048,i/2048),0), texelFetch(uTrackShape,ivec2((i+1)%2048,(i+1)/2048),0), fract(f));
 }
 uniform vec4 uBendT[${BEND_SLOTS}];
 float bendF(float t, float L) { t = max(t, 0.0); return t < L ? t * t * t / (6.0 * L) : L * L / 6.0 + 0.5 * L * (t - L) + 0.5 * (t - L) * (t - L); }
@@ -57,7 +68,7 @@ THREE.ShaderChunk.project_vertex = THREE.ShaderChunk.project_vertex.replace('mvP
  float bendD = max(0.0, 4.0 - bendPos.z);
  vec2 bendOff = uBend * bendD * bendD;
  for (int i = 0; i < ${BEND_SLOTS}; i++) { vec4 bt = uBendT[i]; bendOff += bt.zw * 2.0 * (bendF(bendD - bt.x, bt.y) - bendF(-bt.x, bt.y) - bendD * bendG(-bt.x, bt.y)); }
- if (uTrail.x > -260.0 && uTrail.x < ${RETURN_START.toFixed(1)}) {
+ if (uTrail.x > -260.0) {
    vec4 track = trackAt(uTrail.x - bendPos.z);
    bendOff.x += track.x - uTrail.y + bendPos.z * uTrail.z;
    bendOff.y += track.y - uTrail.w;
@@ -985,9 +996,9 @@ function place(obj, lane, z, y = 0) {
     const minLane = modeAt(z) !== 'oneway' || modeAt(z - 90) !== 'oneway' ? 1 : 0; // впереди встречка — левая полоса не в счёт: машины успеют до неё доехать
     if (![0, 1, 2].some((f) => f >= minLane && !busy(f))) return false;
   }
-  obj.position.set(laneX(lane, game.distance - game.parkGate - z), y, z);
+  obj.position.set(laneX(lane, parkAt(z)), y, z);
   obj.userData.lane = lane;
-  if (onCycleway(game.distance-game.parkGate-z)) obj.traverse(m=>{ if(m.isMesh) m.frustumCulled=false; });
+  if (onCycleway(parkAt(z))) obj.traverse(m=>{ if(m.isMesh) m.frustumCulled=false; });
   if (obj.userData.type !== 'coin' && obj.userData.type !== 'bonus') castShadows(obj);
   if (obj.userData.type === 'vehicle') {
     obj.add(blob(3.4, obj.userData.halfLen * 2 + 1.6, 0.55)); // тень-пятно под машиной
@@ -1090,14 +1101,14 @@ function moveThing(t, step, dt) {
     }
     if (d.changer && !d.turn && !d.oncoming) laneChange(t, dt);
     // Городской поток не пересекает границу пешеходной зоны.
-    const at = game.distance - game.parkGate - t.position.z - step;
+    const at = parkAt(t.position.z + step);
     if (inPark(at + (d.oncoming ? -1 : 1) * (d.halfLen + 5))) d.gone = true;
   } else if (d.park) park.walk(t, dt);
   else if (d.type === 'ped') walkPed(t, dt);
   t.position.z += step + own * dt;
 }
 function spawnOncoming() { // встречная машина: выезжает с боковой улицы в конце участка или появляется вдали
-  if (inPark(game.distance - game.parkGate) || noTraffic(game.distance - game.parkGate + 232)) return;
+  if (inPark(parkAt()) || noTraffic(parkAt(-232))) return;
   const far = chunks.find((c) => c.userData.mode === 'jOut' && c.position.z < -70 && c.position.z > -236);
   if (!far && modeAt(-232) !== 'twoway') return;
   const k = Math.random(), v = makeVehicle(k < 0.1 ? 'bus' : k < 0.17 ? 'semi' : k < 0.36 ? 'van' : 'car');
@@ -1129,7 +1140,7 @@ function spawnRowTwoWay(z) { // ряд на участке со встречно
 }
 let lastFree = 1; // свободная полоса в прошлом ряду машин
 function spawnRow(z) {
-  const at = game.distance - game.parkGate - z;
+  const at = parkAt(z);
   if (noTraffic(at)) {
     if (at < ENTRY || at >= EXIT) for (let i = 0; i < 5; i++) place(makeCoin(false), 1, z + 6 - i*2.6, 1);
     return;
@@ -2272,7 +2283,7 @@ function overpass() { // путепровод поперёк дороги
   g.add(blob(80, 13, 0.55));
   return g;
 }
-function chunkAt(z) { for (const c of chunks) if (Math.abs(c.position.z - z) <= CHUNK_LEN / 2) return c; return null; }
+function chunkAt(z) { for (const c of chunks) if (Math.abs(c.position.z - z) <= (c.userData.span ?? CHUNK_LEN) / 2) return c; return null; }
 const modeAt = (z) => chunkAt(z)?.userData.mode ?? 'oneway';
 
 const BIOME_WEIGHTS = { prospekt: 4, torg: 3, kirpich: 2, slab: 2, novostroiki: 2, larki: 2, dvor: 3, garazhi: 1 };
@@ -2451,8 +2462,12 @@ let roadMode = 'oneway', modeLeft = 16; // режим дороги и сколь
 let surfaceKind = null, surfaceLeft = 6;  // покрытие дороги и сколько блоков оно ещё тянется
 const junctionView = createJunctionView();
 const park = createPark({canvasTexture, blob, grassChunkMat, segPlane, asphaltMat});
-function spawnPark(z, index) {
-  const group = park.chunk(index);
+function spawnPark(z, index, section) {
+  const group = park.chunk(index, !!section);
+  if (section) {
+    group.userData.span = section.span;
+    group.scale.z = section.span / CHUNK_LEN;
+  }
   if (group.userData.junction) {
     const direction = group.userData.direction;
     cityJunction(group, direction, {
@@ -2467,26 +2482,28 @@ function spawnPark(z, index) {
     return;
   }
   const at = index * CHUNK_LEN;
-  const drop = descentAt(at);
-  const block = originalStation(at)/CHUNK_LEN;
+  const drop = !section && descentAt(at);
+  const block = section ? 3 + section.index : originalStation(at)/CHUNK_LEN;
   if (!drop && (block < -3 || block > 18)) return;
-  if (!drop && block >= 2 && block <= 16) {
+  const encounter = section ? section.span>=32 && section.index>0 : block>=2 && block<=16;
+  if (!drop && encounter) {
     const row = parkRow(block, lastFree);
     lastFree = row.free;
     for (const walker of row.people) addThing(park.visitor(walker), PARK_LANES[walker.lane], .02, z);
   } else if (!drop) lastFree = 1;
-  const power = !drop && ({ 1: 'magnet', 5: 'spring', 8: 'helmet', 11: 'jet', 15: 'bar' })[block];
+  const power = section ? ({4:'magnet',9:'spring'})[section.index]
+    : !drop && ({ 1: 'magnet', 5: 'spring', 8: 'helmet', 11: 'jet', 15: 'bar' })[block];
   // На перегибах нет слепых встреч. Рубли продолжают последнюю свободную полосу.
   for (let i=-3; i<=3; i++) {
     if (i === 0 && power) place(makeBonus(power, false), lastFree, z, 1.1);
-    else place(makeCoin(false), lastFree, z - i*(drop?4.8:2.7), 1);
+    else place(makeCoin(false), lastFree, z - i*(section ? section.span/13 : drop ? 4.8 : 2.7), 1);
   }
 }
-function spawnChunk(z) {
-  const at = game.distance - game.parkGate - z;
+function spawnChunk(z, section) {
+  const at = parkAt(z);
   if (inPark(at)) {
     roadMode = 'oneway'; modeLeft = 11; crossIn = 7; afterCross = false;
-    spawnPark(z, Math.round(at / CHUNK_LEN));
+    spawnPark(z, section ? 1 + section.index : Math.round(at / CHUNK_LEN), section);
     return;
   }
   const g = new THREE.Group();
@@ -2590,7 +2607,7 @@ function spawnChunk(z) {
 
 // ---------- Состояние игры ----------
 const ui = {
-  park: document.getElementById('parkBtn'), area: document.getElementById('area'),
+  area: document.getElementById('area'),
   score: document.getElementById('score'), coins: document.getElementById('coins'), alert: document.getElementById('alert'),
   overlay: document.getElementById('overlay'), title: document.getElementById('title'), subtitle: document.getElementById('subtitle'),
   btn: document.getElementById('startBtn'), power: document.getElementById('power'), warn: document.getElementById('warn'),
@@ -2613,9 +2630,9 @@ function clearWorld() {
 function difficulty() { return Math.min(1, game.distance / FULL_DIFFICULTY_AT); }
 // расстояние между рядами: с ростом сложности времени на реакцию всё меньше
 function rowGap() { return Math.max(20, game.speed * (ROW_TIME_START - difficulty() * (ROW_TIME_START - ROW_TIME_END))); }
-function reset(shortcut = false) {
+function reset() {
   clearWorld();
-  game.parkGate = firstGate(shortcut);
+  planPark(firstGate());
   game.mergeFrom = 1;
   lastFree = 1;
   jet.reset();
@@ -2633,17 +2650,17 @@ function reset(shortcut = false) {
   roadMode = 'oneway'; modeLeft = 16; surfaceKind = null; surfaceLeft = 6;
   // Совмещаем центр одного блока с воротами при любой целой отметке.
   const shift = game.parkGate % CHUNK_LEN;
-  for (let z = 120 - shift; z > -300; z -= CHUNK_LEN) {
+  for (let z = 120 - shift; z > -DRAW_AHEAD; z -= CHUNK_LEN) {
     firstChunk = z + shift === -80;
     spawnChunk(z);
   }
   for (let z = -60; z > SPAWN_Z; z -= 26) spawnRow(z);
 }
-function start(shortcut = false) {
+function start() {
   audio.start();
-  reset(shortcut);
+  reset();
   // На первом участке ранец легко заметить, игрок сам выбирает полосу.
-  if (!shortcut) place(makeBonus('jet', false), 2, -42, 1.1);
+  place(makeBonus('jet', false), 2, -42, 1.1);
   game.state = 'play';
   ui.overlay.classList.add('hidden');
 }
@@ -2769,7 +2786,6 @@ function gameOver(title, text) {
   if (score > game.best) { game.best = score; try { localStorage.setItem('velo-best', String(score)); } catch { /* ок */ } }
   ui.title.textContent = title;
   ui.subtitle.textContent = `${text} Счёт: ${score} · рекорд: ${game.best}`;
-  ui.btn.textContent = 'Ещё раз';
   ui.alert.classList.remove('on');
   setTimeout(() => { if (game.state === 'over') ui.overlay.classList.remove('hidden'); }, 500);
 }
@@ -2834,7 +2850,7 @@ scene.add(springFx);
 // ---------- Управление ----------
 function move(dir) {
   if (game.state !== 'play') return;
-  const at = game.distance - game.parkGate;
+  const at = parkAt();
   const next = THREE.MathUtils.clamp(game.lane + dir, 0, onCycleway(at) ? 1 : 2);
   if (next !== game.lane) { game.mergeFrom = next; audio.cutIn(things, laneX(next, at), game); game.prevLane = game.lane; game.lane = next; bike.userData.signal?.(dir); }
 }
@@ -2847,9 +2863,9 @@ function duck() { // пригнуться к рулю; в воздухе — б�
   game.duck = DUCK_TIME;
   if (game.y > game.floor + 0.001) game.vy = Math.min(game.vy, -14);
 }
-ui.park.addEventListener('pointerdown', e => e.stopPropagation());
-ui.park.addEventListener('keydown', e => e.stopPropagation());
-ui.park.addEventListener('click', () => { ui.park.blur(); start(true); });
+ui.btn.addEventListener('pointerdown', e => e.stopPropagation());
+ui.btn.addEventListener('keydown', e => e.stopPropagation());
+ui.btn.addEventListener('click', () => { ui.btn.blur(); start(); });
 window.addEventListener('keydown', (e) => {
   if (e.repeat) return;
   if (game.state !== 'play') { if (e.code === 'Enter' || e.code === 'Space') start(); return; }
@@ -2876,7 +2892,7 @@ window.addEventListener('pointerup', () => { touch = null; });
 // Повороты и уклоны: раз в несколько сотен метров далеко впереди (за туманом) начинается новый изгиб и едет к игроку
 const BEND_AHEAD = 275;
 function advanceBends(step) {
-  const at = game.distance - game.parkGate;
+  const at = parkAt();
   if (game.state === 'play') {
     game.bendLeft -= step;
     if (game.bendLeft <= 0 && game.bends.length < BEND_SLOTS) {
@@ -2897,9 +2913,10 @@ function advanceBends(step) {
   const street = 1 - THREE.MathUtils.smoothstep(at, ENTRY-195, ENTRY-18)
     + THREE.MathUtils.smoothstep(at, EXIT, EXIT+140);
   cityBend.value.copy(bend.value).multiplyScalar(street);
-  const path = bendsAt(at), hill = terrain(at), ahead = terrain(at+16);
+  const distance = game.distance - game.parkGate, route = game.parkRoute;
+  const path = route.bendAt(distance), hill = route.terrainAt(distance), ahead = route.terrainAt(distance+16);
   trackShortening.value = hill.shortening;
-  trail.value.set(at, path.offset, path.slope, hill.offset);
+  trail.value.set(at < RETURN_START ? distance : -10000, path.offset, path.slope, hill.offset);
   game.grade = hill.slope;
   // Заглядываем чуть за вершину, не дожидаясь, пока под гору пойдёт заднее колесо.
   game.pitchDown = hill.pitch;
@@ -2916,7 +2933,7 @@ function advanceBends(step) {
 function scrollWorld(step) { // разметка и обочины едут навстречу
   // Переназначаем ворота только когда предыдущий выезд уже позади
   // всех загруженных блоков, а следующего ещё нет на горизонте.
-  if (game.distance - game.parkGate > EXIT + 200) game.parkGate = nextGate(game.parkGate);
+  if (parkAt() > EXIT + ROUTE_RESET) planPark(nextGate(game.parkGate,game.parkRoute));
   advanceBends(step);
   for (const [tex, tile] of scrolling) tex.offset.y = (tex.offset.y + step / tile) % 1;
   for (const c of chunks) {
@@ -2924,8 +2941,14 @@ function scrollWorld(step) { // разметка и обочины едут на
     c.position.z += step;
   }
   if (chunks.length && chunks[0].position.z > 140) { const old = chunks.shift(); scene.remove(old); dropMerged(old); }
-  const lastZ = chunks[chunks.length - 1].position.z;
-  if (lastZ > -300 + CHUNK_LEN) spawnChunk(lastZ - CHUNK_LEN);
+  const last = chunks[chunks.length - 1];
+  const edge = last.position.z - (last.userData.span ?? CHUNK_LEN)/2;
+  if (edge > -DRAW_AHEAD) {
+    const start = Math.round(game.distance - game.parkGate - edge);
+    const section = game.parkRoute.sections.get(start);
+    const center = edge - (section?.span ?? CHUNK_LEN)/2;
+    if (center > -DRAW_AHEAD) spawnChunk(center,section);
+  }
 }
 // Заставка: Даня крутит педали, камера показывает его крупным планом спереди-сбоку
 const MENU_SPEED = 7;
@@ -2946,7 +2969,7 @@ function update(dt) {
 function shedPack(x) {
   game.jet = false;
   game.jetGap = 5;
-  const lanes = onCycleway(game.distance-game.parkGate) ? PARK_LANES : LANES;
+  const lanes = onCycleway(parkAt()) ? PARK_LANES : LANES;
   game.jetLaneX = lanes.reduce((a, b) => Math.abs(b-x) < Math.abs(a-x) ? b : a);
   game.lane = game.prevLane = lanes.indexOf(game.jetLaneX);
   game.vx = 0;
@@ -2956,14 +2979,10 @@ function shedPack(x) {
 }
 function tick(dt, lastStep) {
   game.time += dt;
-  const atGate = game.distance - game.parkGate;
+  const atGate = parkAt();
   const junction = junctionAt(atGate);
   const progress = atGate - junction.start;
-  // При быстром старте сохраняем крейсерский темп от ворот до выезда.
-  // В обычном заезде к этому моменту уже достигнута максимальная скорость.
-  const paced = Math.min(game.distance, game.parkGate) + Math.max(0,atGate)
-    * THREE.MathUtils.smoothstep(atGate, EXIT-40, EXIT+160);
-  const cruising = START_SPEED + (MAX_SPEED - START_SPEED) * Math.min(1, paced / FULL_DIFFICULTY_AT);
+  const cruising = START_SPEED + (MAX_SPEED - START_SPEED) * difficulty();
   game.speed = speedAtTurn(cruising, START_SPEED, progress);
   game.slowTimer = Math.max(0, game.slowTimer - dt);
   game.safeTimer = Math.max(0, game.safeTimer - dt);
@@ -2978,7 +2997,7 @@ function tick(dt, lastStep) {
   game.jetGap = Math.max(0, game.jetGap - step);
 
   // велосипедист
-  const at = game.distance - game.parkGate;
+  const at = parkAt();
   if (at-step < MERGE && at >= MERGE) {
     game.mergeFrom = game.lane;
     game.lane = game.prevLane = Math.min(1, game.lane);
@@ -3114,7 +3133,7 @@ function tick(dt, lastStep) {
   }) : keep;
 
   if (lastStep) {
-    const at = game.distance - game.parkGate;
+    const at = parkAt();
     const forest = THREE.MathUtils.smoothstep(at, ENTRY, ENTRY+85) * (1-THREE.MathUtils.smoothstep(at, EXIT-85, EXIT));
     audio.ride(speed, air, px, vehicles, game.jet, forest);
   }
@@ -3217,7 +3236,7 @@ function frame() {
       damp(camLook.y,lookY,look ? 12 : onHill ? 7 : 5,dt), damp(camLook.z,lookZ,look ? 12 : 5,dt));
   }
   // Под перемычкой плавно ограничиваем подъём камеры при суперпрыжке.
-  const at = game.distance - game.parkGate;
+  const at = parkAt();
   const gateDistance = Math.abs(at - camera.position.z);
   if (gateDistance<24) camera.position.y = Math.min(camera.position.y, 5.9 + THREE.MathUtils.smoothstep(gateDistance, 4, 24) * 3);
   if (window.__dbg.cam) { camera.position.set(...window.__dbg.cam.pos); camLook.set(...window.__dbg.cam.look); }
@@ -3231,7 +3250,7 @@ function frame() {
   camera.lookAt(camLook);
   const title = game.state !== 'play' || game.chaseTimer > 0 ? ''
     : at >= ENTRY - 88 && at < ENTRY + TURN_LENGTH ? 'Парк Лазутина  ↱'
-    : at >= -14 && at < 58 ? 'Парк Лазутина'
+    : at >= -14 && at < 75 ? game.parkLabel
     : at >= RETURN_START - 88 && at < EXIT ? '↰  Одинцово' : '';
   if (ui.area.textContent !== title) ui.area.textContent = title;
   ui.score.textContent = `${Math.floor(game.distance)} м`;

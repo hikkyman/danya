@@ -22,19 +22,16 @@
       #overlay h1 { margin: 0; font-size: clamp(30px, 6vw, 56px); }
       #overlay p { margin: 0; font-size: clamp(14px, 2vw, 18px); max-width: 620px; line-height: 1.35; }
       #overlay #help { opacity: .8; font-size: clamp(12px, 1.7vw, 15px); }
-      #overlay .btn { margin-top: 10px; padding: 14px 34px; border-radius: 999px; background: #ff5d8f; font-size: 22px; font-weight: 800; text-shadow: none; }
+      #startBtn { pointer-events:auto; cursor:pointer; touch-action:manipulation; margin-top:10px; padding:14px 40px; min-width:176px; border:0; border-radius:999px; background:#ff5d8f; color:#fff; line-height:1.2; font-family:inherit; font-weight:800; font-size:clamp(18px,4.5vw,22px); }
+      #startBtn:active { background:#e4467c; }
+      #startBtn:focus-visible { outline:3px solid white; outline-offset:4px; }
       #sound { position: fixed; right: 12px; bottom: max(12px, env(safe-area-inset-bottom)); width: 44px; height: 44px; background: #14223599; border: 1px solid #ffffff55; color:white; border-radius:50%; cursor:pointer; display:grid; place-items:center; touch-action:manipulation; }
       #sound[hidden], #sound[aria-pressed="true"] .off, #sound[aria-pressed="false"] .on { display:none }
-      #routes { display: flex; align-items: stretch; gap: 8px; margin-top: 10px; }
-      #overlay #routes .btn { display:grid; place-items:center; margin:0; padding:13px clamp(14px, 4.4vw, 29px); font-size:clamp(16px, 4.5vw, 22px); white-space:nowrap; }
-      #overlay #parkBtn { pointer-events:auto; cursor:pointer; font-family:inherit; border:1px solid #d6ffd9aa; color:white; background:#15523e; touch-action:manipulation; }
-      #overlay #parkBtn:active { background:#276f50; }
       #area { position:absolute; top:calc(max(14px, env(safe-area-inset-top)) + 71px); left:50%; transform:translateX(-50%); padding:8px 16px; border:1px solid #e3ffd9bd; background:#123e30ee; color:#fffbe6; font-size:clamp(16px, 3vw, 22px); font-weight:750; white-space:nowrap; border-radius:14px; }
       #area:empty { display:none; }
       #alert { top:calc(max(14px, env(safe-area-inset-top)) + 71px); }
       #warn { top:calc(max(14px, env(safe-area-inset-top)) + 104px); }
-      @media(max-width:370px) { #routes { margin-right:32px; gap:6px; } #overlay #routes .btn { padding-inline:12px; } }
-      @media(max-height:390px) { #overlay { padding:12px 16px 15px; gap:7px; } #overlay h1 { top:10px; font-size:28px; } #routes { margin-top:0; } #area { padding:4px 12px; top:12px; } }
+      @media(max-height:390px) { #overlay { padding:12px 16px 15px; gap:7px; } #overlay h1 { top:10px; font-size:28px; } #startBtn { margin-top:0; padding-block:11px; } #area { padding:4px 12px; top:12px; } }
     </style>
   </head>
   <body>
@@ -49,10 +46,7 @@
         <h1 id="title">Велогонка по Одинцово</h1>
         <p id="subtitle">Уезжай от влюблённой поклонницы: объезжай машины, перепрыгивай ограждения, собирай монетки. Ранец справа даёт ×2 к скорости и спасает при ударе.</p>
         <p id="help">← → или A D — полоса · ↑ / W / пробел — прыжок · ↓ / S — пригнуться<br />На телефоне — свайпы</p>
-        <div id="routes">
-          <div class="btn" id="startBtn">Поехали</div>
-          <button class="btn" id="parkBtn" type="button" aria-label="Сразу в парк Лазутина">В парк ↗</button>
-        </div>
+        <button id="startBtn" type="button">Поехать</button>
       </div>
     </div>
     <button id="sound" type="button" aria-label="Выключить звук" aria-pressed="true">
